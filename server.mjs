@@ -18,7 +18,7 @@ function mediaType(bytes){
   if(/^47494638(37|39)61/.test(prefix))return 'image/gif'
   return 'application/octet-stream'
 }
-export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUrls=[],database=':memory:'}={}){
+export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUrls=[],turnTtl=3600,database=':memory:'}={}){
   if(!Array.isArray(iceServers)||!Array.isArray(turnUrls)||Boolean(turnSecret)!==Boolean(turnUrls.length))
     throw Error('检查 ICE_SERVERS、TURN_SECRET 和 TURN_URLS 配置')
   if(turnUrls.some(url=>typeof url!=='string'||!/^turns?:[^\s]+$/.test(url)))throw Error('TURN_URLS 需要 turn: 或 turns: 地址')
@@ -71,7 +71,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
   const attempts=new Map()
   function credentials(id){
     if(!turnSecret)return iceServers
-    const username=(Math.floor(Date.now()/1000)+3600)+':'+id
+    const username=(Math.floor(Date.now()/1000)+turnTtl)+':'+id
     const credential=createHmac('sha1',turnSecret).update(username).digest('base64')
     return [...iceServers,{urls:turnUrls,username,credential}]
   }
@@ -237,6 +237,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           if(!sessions.delete(key))return
           peers.delete(id)
           clearInterval(timer)
+          clearInterval(renew)
           broadcast({type:'left',id})
           if(!peers.size){
             rooms.delete(room)
@@ -246,6 +247,8 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           res.end()
         }
         const timer=setInterval(()=>send({type:'ping'}),12000)
+        // Reissue relay credentials at three quarters of their lifetime so they never lapse mid-call
+        const renew=turnSecret?setInterval(()=>send({type:'ice',iceServers:credentials(id)}),turnTtl*750):undefined
         res.on('close',close)
         send({type:'welcome',key,id,title:channel?title:group.title,self:user,through:channel?.through,history:channel?.history,iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
         broadcast({type:'joined',user})

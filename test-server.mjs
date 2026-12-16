@@ -38,6 +38,29 @@ test('private server, room limits and temporary relay credentials',async t=>{
   assert.equal((await post(data)).status,429)
 })
 
+test('relay credentials are reissued before they expire',async t=>{
+  const turnSecret=randomBytes(32).toString('hex')
+  const server=createServer([],{password:'p',turnSecret,turnUrls:['turn:relay.example.org:3478'],turnTtl:2})
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const res=await fetch('http://127.0.0.1:'+server.address().port+'/join',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({room:'b'.repeat(24),title:'Echo',name:'Xin',password:'p'})})
+  const reader=res.body.getReader(),events=[]
+  let buffer=''
+  while(events.filter(e=>e.type==='ice').length<2){
+    const {value}=await reader.read()
+    const lines=(buffer+new TextDecoder().decode(value)).split('\n')
+    buffer=lines.pop()
+    events.push(...lines.map(line=>JSON.parse(line)))
+  }
+  const issued=[events[0],...events.filter(e=>e.type==='ice')].map(e=>e.iceServers[0])
+  for(const {username,credential} of issued)assert.equal(credential,createHmac('sha1',turnSecret).update(username).digest('base64'))
+  const expiry=issued.map(({username})=>parseInt(username))
+  assert.ok(expiry[1]>=expiry[0]&&expiry[2]>expiry[0],'each renewal extends the expiry')
+  assert.ok(issued.every(({username})=>username.endsWith(':'+events[0].id)))
+  await reader.cancel()
+})
+
 import {mkdtempSync,unlinkSync,rmdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'

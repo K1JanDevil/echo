@@ -357,6 +357,7 @@ function receive(s,event){
     if(s.attempt)notice(s,'已重新连接，麦克风已关闭')
     if(!navigator.mediaDevices?.getUserMedia)notice(s,'麦克风需要 HTTPS 或本机 localhost 地址')
   }
+  if(type==='ice'&&Array.isArray(event.iceServers))renewRelay(s,event.iceServers)
   if(type==='joined'){peer(s,user,true);render()}
   const p=s.peers.get(id)
   if(type==='left'&&p){if(s.watching===id)endWatch(s);drop(p);s.peers.delete(id);render()}
@@ -420,6 +421,10 @@ function receive(s,event){
       if(!p.videoSender)return
       p.subscribed=!!(watch&&s.screen)
       await syncShareSender(s,p)
+      return
+    }
+    if(event.signal.renew){
+      if(p.caller)restartPeer(s,p)
       return
     }
     if(event.signal.unavailable){
@@ -495,7 +500,7 @@ function peer(s,user,caller){
   audio.muted=s.deaf||!!user.silenced
   document.body.append(audio)
   const sender=caller?pc.addTransceiver('audio',{direction:'sendrecv'}).sender:null
-  const p={pc,audio,user,sender,work:Promise.resolve()}
+  const p={pc,audio,user,sender,caller,work:Promise.resolve()}
   if(caller){
     p.videoSender=pc.addTransceiver('video',{direction:'sendrecv'}).sender
     p.mediaSender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
@@ -535,12 +540,38 @@ function scheduleRecovery(s,p){
     p.retry=null
     if(current!==s||!['failed','disconnected','connecting'].includes(p.pc.connectionState))return
     p.tries=(p.tries||0)+1
-    if(p.pc.signalingState==='stable')queue(p,async()=>{
-      p.pc.restartIce()
-      await describe(s,p)
-    })
+    restartPeer(s,p)
     scheduleRecovery(s,p)
   },p.tries?8000:3000)
+}
+// Only the side that sent the first offer restarts ICE, so both ends never offer at once
+function restartPeer(s,p){
+  queue(p,async()=>{
+    if(current!==s||p.pc.signalingState!=='stable')return
+    p.pc.restartIce()
+    await describe(s,p)
+  })
+}
+async function usesRelay(pc){
+  const stats=await pc.getStats()
+  for(const report of stats.values()){
+    if(report.type!=='transport'||!report.selectedCandidatePairId)continue
+    const pair=stats.get(report.selectedCandidatePairId)
+    if(stats.get(pair?.localCandidateId)?.candidateType==='relay')return true
+  }
+  return false
+}
+function renewRelay(s,iceServers){
+  s.iceServers=iceServers
+  for(const p of s.peers.values()){
+    try{p.pc.setConfiguration({...p.pc.getConfiguration(),iceServers})}catch{}
+    // A live relay allocation keeps its old credentials until ICE gathers again
+    usesRelay(p.pc).then(relay=>{
+      if(!relay||current!==s||s.peers.get(p.user.id)!==p)return
+      if(p.caller)restartPeer(s,p)
+      else send(s,{type:'signal',to:p.user.id,signal:{renew:true}})
+    },()=>{})
+  }
 }
 function screenSignal(s,p,signal){
   if(signal.screen)signal.withSound=!!s.screenAudio&&!!p.mediaSender
