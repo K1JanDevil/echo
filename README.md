@@ -10,7 +10,12 @@
 
 - `index.html`：页面骨架。样式在 `css/style.css`。
 - `js/` 里是按顺序加载的普通脚本，共用同一个全局作用域：
-  - `spaces.js`：账号、服务器、频道、好友和私聊。
+  - `account.js`：账号状态、登录和首页入口。
+  - `channels.js`：频道拖动排序和频道在线名单。
+  - `community.js`：身份组、权限、操作日志和公告。
+  - `dashboard.js`：服务器面板、频道列表、编辑、邀请和频道管理。
+  - `friends.js`：好友、在线状态和私聊。
+  - `calls.js`：好友一对一语音通话。
   - `base.js`：通用工具、图标和页面状态。
   - `settings.js`：应用设置、提示音和主题。
   - `session.js`：首页、加入房间和服务器事件。

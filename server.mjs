@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 
 const token=()=>randomBytes(18).toString('base64url')
-const scripts=['spaces','base','settings','session','peers','screen','audio','room','chat','main']
+const scripts=['account','channels','community','dashboard','friends','calls','base','settings','session','peers','screen','audio','room','chat','main']
 const files=new Map([['/','index.html'],['/css/style.css','css/style.css'],['/sw.js','sw.js'],
   ...scripts.map(name=>['/js/'+name+'.js','js/'+name+'.js']),
   ['/manifest.webmanifest','manifest.webmanifest'],...['icon-192.png','icon-512.png','icon-maskable-512.png','apple-touch-icon.png'].map(name=>['/icons/'+name,'icons/'+name])])
