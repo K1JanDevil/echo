@@ -1,0 +1,49 @@
+// Voice preferences, voice bitrate and push-to-talk
+const soundDefaults={bitrate:'auto',input:'',output:'',noiseSuppression:true,echoCancellation:true,autoGainControl:true,ptt:false,gate:false,threshold:-45}
+let sound={...soundDefaults}
+try{
+  const saved=JSON.parse(localStorage.getItem('echo.audio'))
+  for(const key in sound)if(typeof saved?.[key]===typeof sound[key])sound[key]=saved[key]
+}catch{}
+if(!['auto','24000','48000','96000'].includes(sound.bitrate))sound.bitrate='auto'
+async function applyVoiceRate(s,p){
+  if(current!==s||!p.sender||p.pc.signalingState!=='stable')return
+  try{
+    const params=p.sender.getParameters()
+    if(!params.encodings?.length)return
+    const limit=sound.bitrate==='auto'?undefined:Number(sound.bitrate)
+    if(params.encodings.every(v=>v.maxBitrate===limit))return
+    for(const encoding of params.encodings){
+      if(limit===undefined)delete encoding.maxBitrate
+      else encoding.maxBitrate=limit
+    }
+    await p.sender.setParameters(params)
+  }catch{
+    if(current===s&&s.peers.get(p.user.id)===p)notice(s,'浏览器未能应用语音码率，将沿用当前码率。')
+  }
+}
+function transmitting(s){
+  return !s.testing&&!s.silenced&&!s.muted&&!s.deaf&&(sound.ptt?!!s.holding:!sound.gate||!!s.activeVoice)
+}
+function releaseTalk(){
+  const s=current
+  if(!s?.holding)return
+  s.holding=false
+  syncMic(s)
+}
+function canStartTalk(s,fromDesktop=false){
+  return sound.ptt&&s?.key&&s.track&&!s.muted&&!s.deaf&&!s.holding&&(fromDesktop&&document.hidden||!$('dialog[open]'))
+}
+window.addEventListener('keydown',event=>{
+  const s=current
+  if(!canStartTalk(s)||event.repeat||event.code!==keyCode()||event.isComposing||
+    event.ctrlKey||event.altKey||event.metaKey||document.hidden||
+    event.target.closest?.('input,textarea,select,[contenteditable]'))return
+  event.preventDefault()
+  s.holding=true
+  syncMic(s)
+})
+window.addEventListener('keyup',event=>{if(event.code===keyCode())releaseTalk()})
+window.addEventListener('blur',releaseTalk)
+document.addEventListener('visibilitychange',releaseTalk)
+dlg.addEventListener('focusin',releaseTalk)
