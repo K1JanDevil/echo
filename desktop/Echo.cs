@@ -48,8 +48,13 @@ class Echo : Form {
   const string AutoKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
   const string AutoName="EchoSpeakingDesktop";
   static readonly string Base=AppDomain.CurrentDomain.BaseDirectory;
+#if PACKAGED
+  static readonly string Root=Base;
+  static readonly string Data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EchoSpeaking","Installed");
+#else
   static readonly string Root=Path.GetFullPath(Path.Combine(Base,@"..\.."));
   static readonly string Data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"EchoSpeaking");
+#endif
   readonly WebView2 web=new WebView2{Dock=DockStyle.Fill};
   readonly NotifyIcon tray=new NotifyIcon();
   readonly Floating overlay=new Floating();
@@ -231,19 +236,29 @@ class Echo : Form {
   }
   async void Start(object sender,EventArgs args){
     try{
+#if PACKAGED
+      var node=Path.Combine(Base,"node.exe");
+      if(!File.Exists(node))throw new Exception("缺少内置运行环境，请重新安装 Echo。");
+#else
       var node=File.ReadAllText(Path.Combine(Base,"node-path.txt")).Trim();
       if(!File.Exists(node))node="node.exe";
+#endif
       var psi=new ProcessStartInfo(node,"desktop/host.mjs"+(test?" --self-test":"")){
         WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
         RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
       };
+#if PACKAGED
+      psi.EnvironmentVariables["ECHO_DESKTOP_DB"]=Path.Combine(Data,"echo.sqlite");
+      psi.EnvironmentVariables.Remove("NODE_OPTIONS");
+      psi.EnvironmentVariables.Remove("NODE_PATH");
+#endif
       host=Process.Start(psi);
       host.ErrorDataReceived+=(o,e)=>{if(test&&e.Data!=null)Log(e.Data);};
       host.BeginErrorReadLine();
       var line=host.StandardOutput.ReadLineAsync();
       if(await Task.WhenAny(line,Task.Delay(12000))!=line)throw new Exception("服务启动超时");
       int port;
-      if(!int.TryParse(await line,out port))throw new Exception("无法启动本地服务。请检查 Node.js 24、项目路径和端口 8792。");
+      if(!int.TryParse(await line,out port))throw new Exception("无法启动本地服务。请检查数据目录是否可写、端口 8792 是否被占用。");
       origin="http://127.0.0.1:"+port+"/";
       var folder=test?Path.Combine(Path.GetTempPath(),"echo-webview-"+Guid.NewGuid()):Path.Combine(Data,"WebView");
       var env=await CoreWebView2Environment.CreateAsync(null,folder);
@@ -328,6 +343,9 @@ class Echo : Form {
   [STAThread] static void Main(string[] args){
     bool test=Array.IndexOf(args,"--self-test")>=0;
     bool first;
+#if PACKAGED
+    using(var installed=new System.Threading.Mutex(false,@"Local\EchoSpeakingInstalled"))
+#endif
     using(var guard=new System.Threading.Mutex(true,test?null:@"Local\EchoSpeakingDesktop",out first)){
       if(!first){MessageBox.Show("Echo 已在运行，请双击系统托盘图标恢复窗口。");return;}
       SetProcessDPIAware();

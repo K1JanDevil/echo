@@ -134,6 +134,23 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 - 个人资料中可选择最大 5 MB 的 JPEG、PNG 或 WebP。浏览器居中裁剪，转换为 128 × 128 JPEG 缩略图后提交，也可恢复首字头像。固定频道、好友及服务器成员列表使用该头像。
 - 双浏览器测试使用合成画布、模拟麦克风和合成头像，覆盖视频帧、停止观看、同时传输音频、音量阈值、网络统计、头像同步和信令中断后重新入房。实际桌面选择器、移动真机和公网丢包环境未测试。
 
+## Windows 安装版
+
+运行 `desktop\dist\Echo-Setup-0.1.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
+
+安装版首次启动使用独立空库，开发版账号不会自动出现。数据库位于 `%LOCALAPPDATA%\EchoSpeaking\Installed\echo.sqlite`，浏览器资料及设置也在 Installed 目录中。安装包不含开发数据库和个人设置。两个版本都使用本机端口 8792，启动另一个版本前请从托盘退出当前 Echo。
+
+更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
+
+开发者可在仓库根目录运行以下 PowerShell 命令。首次构建会下载并校验 Inno Setup、中文翻译、WebView2 SDK、Node.js 授权文本及缺少的运行时。生成物位于 desktop/dist，编译缓存位于 desktop/build。
+
+```powershell
+.\desktop\package.ps1 -Version 0.1.0
+.\desktop\test-installer.ps1 -Version 0.1.0
+```
+
+安装测试会在临时目录执行两次安装、运行桌面自检、使用独立测试库验证账号保留，然后卸载。测试会临时创建当前用户的快捷方式与卸载记录。检测到已有安装或同名快捷方式时会中止。
+
 ## Windows 桌面开发版
 
 双击 `desktop\Echo\Echo.exe`。这是依赖当前项目目录的 x64 开发版，单独复制 EXE 无法运行。需要 Windows、WebView2 Runtime 和 Node.js 24。启动时会自动打开仅监听本机的 8792 端口，使用项目根目录的 echo.sqlite。桌面版有独立的浏览器资料与登录会话，首次使用需要重新登录。旧端口的通话和网页不会自动迁入。需要在浏览器一起测试时，请在桌面版运行期间使用 http://127.0.0.1:8792/ 。

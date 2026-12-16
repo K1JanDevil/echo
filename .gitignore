@@ -6,4 +6,5 @@
 *.sqlite
 *.sqlite-*
 desktop/build/
+desktop/dist/
 desktop/Echo/
