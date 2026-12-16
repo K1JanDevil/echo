@@ -1,0 +1,264 @@
+// Screen sharing and watching
+async function syncShareSender(s,p){
+  if(current!==s||!p.videoSender)return
+  const track=p.subscribed?s.screen:null
+  try{
+    await p.videoSender.replaceTrack(track||null)
+    if(p.mediaSender)await p.mediaSender.replaceTrack(track&&track===s.screen&&s.screenAudio||null)
+    p.viewing=!!track&&track===s.screen
+  }catch{
+    p.viewing=p.subscribed=false
+    await Promise.allSettled([p.videoSender.replaceTrack(null),p.mediaSender?.replaceTrack(null)])
+    screenSignal(s,p,{unavailable:true})
+    notice(s,'有成员无法接收共享，请尝试降低画质后重新共享。')
+  }
+  if(current===s)render()
+}
+function shareOptions(switching=false){
+  const s=current
+  if(s.silenced)return notice(s,'已被频道禁言，无法共享')
+  if(s.screen&&!switching)return stopSharing(s)
+  if(s.picking)return
+  const original=s.screen
+  if(!navigator.mediaDevices?.getDisplayMedia)return notice(s,'当前浏览器不支持发起共享，请用桌面版 Edge 或 Chrome 打开相同房间。')
+  dlg.querySelector('h3').textContent=switching?'切换共享源':'共享屏幕'
+  $('#panel').innerHTML=`<form id="shareOptions">
+    <label>画质上限<select name="quality"><option value="720">720p · 节省带宽</option><option selected value="1080">1080p · 高清</option><option value="1440">1440p · 高画质</option></select></label>
+    <label>帧率上限<select name="fps"><option value="15">15 fps · 文档</option><option selected value="30">30 fps · 日常</option><option value="60">60 fps · 游戏</option></select></label>
+    <label>共享标签页或系统声音<input name="withSound" type="checkbox"></label>
+    <small>如需声音，请在浏览器选择器里也勾选音频。麦克风静音不会停止共享音频。实际画质与声音支持取决于设备和共享来源。</small>
+    <p>当前及后来加入的成员均可观看。建议选择单个窗口，避免共享 Echo 自身造成画面重复。</p>
+    <button class="primary">选择共享内容</button></form>`
+  const form=$('#shareOptions')
+  if(switching){
+    form.quality.value=s.captureHeight||1080
+    form.fps.value=s.captureFps||30
+    form.querySelector('p').textContent='选择期间继续共享原画面。确认后，正在观看的成员会看到新画面。新来源的声音需重新勾选。'
+    form.querySelector('button').textContent='选择新来源'
+  }
+  form.onsubmit=e=>{
+    e.preventDefault()
+    const options={height:Number(form.quality.value),fps:Number(form.fps.value),audio:form.withSound.checked}
+    dlg.close()
+    if(current===s&&s.screen===original)toggleScreen(options,switching)
+  }
+  dlg.showModal()
+}
+async function toggleScreen({height=1080,fps=30,audio=false}={},switching=false){
+  const s=current
+  const old=s.screen
+  if(old&&!switching)return stopSharing(s)
+  if(s.picking||s.silenced||switching&&!old)return
+  s.picking=true
+  let stream
+  try{
+    stream=await navigator.mediaDevices.getDisplayMedia({
+      video:{height:{ideal:height,max:height},width:{max:Math.round(height*16/9)},frameRate:{ideal:fps,max:fps}},
+    audio:audio?{suppressLocalAudioPlayback:false}:false
+    })
+    const [track]=stream.getVideoTracks()
+    if(s!==current||s.recovering||s.silenced||s.screen!==old||!track||track.readyState==='ended'){
+      stream.getTracks().forEach(t=>t.stop())
+      return
+    }
+    const oldAudio=s.screenAudio
+    s.screen=track
+    s.captureHeight=height
+    s.captureFps=fps
+    if(!old)s.hidePreview=false
+    const media=s.screenAudio=audio?stream.getAudioTracks().find(t=>t.readyState==='live')||null:null
+    for(const t of stream.getTracks())if(t!==track&&t!==media)t.stop()
+    if(media)media.onended=()=>{if(s.screenAudio===media)stopScreenAudio(s)}
+    track.onended=()=>{if(s.screen===track)stopSharing(s)}
+    if(old&&old!==track)old.stop()
+    if(oldAudio&&oldAudio!==media)oldAudio.stop()
+    for(const p of s.peers.values())if(p.videoSender){
+      if(old&&p.subscribed)queue(p,()=>syncShareSender(s,p))
+      screenSignal(s,p,{screen:true})
+    }
+    notice(s,audio&&!s.screenAudio?'已共享画面，但所选来源没有提供声音。可重新选择带音频的标签页。':'')
+    render()
+  }catch(e){
+    stream?.getTracks().forEach(t=>t.stop())
+    if(old&&old===s.screen)return notice(s,'未切换来源，仍在共享原画面。')
+    notice(s,e.name==='NotAllowedError'?'未授权或已取消共享。请允许访问并选择要共享的窗口。':'无法启动共享，请检查系统权限，或在桌面版 Edge / Chrome 中重试。')
+  }finally{s.picking=false}
+}
+function stopScreenAudio(s){
+  if(s!==current||!s.screenAudio)return
+  s.screenAudio.stop()
+  s.screenAudio=null
+  for(const p of s.peers.values()){
+    if(p.mediaSender)queue(p,()=>p.mediaSender.replaceTrack(null))
+    if(p.videoSender)screenSignal(s,p,{screen:true})
+  }
+  render()
+}
+function stopSharing(s){
+  if(!s.screen)return
+  s.screen.stop()
+  s.screenAudio?.stop()
+  s.screen=s.screenAudio=null
+  if(s!==current)return
+  if(s.watching===s.id)endWatch(s)
+  for(const p of s.peers.values())if(p.videoSender){
+    p.viewing=p.subscribed=false
+    queue(p,async()=>{
+      await p.videoSender.replaceTrack(null)
+      if(p.mediaSender)await p.mediaSender.replaceTrack(null)
+    })
+    screenSignal(s,p,{screen:false})
+  }
+  notice(s,'')
+  render()
+}
+function endWatch(s){
+  const id=s.watching
+  s.watching=null
+  if(dlg.classList.contains('viewer'))dlg.close()
+  if(s.viewerCleanup)s.viewerCleanup()
+  if(id&&s.peers.has(id))screenSignal(s,s.peers.get(id),{watch:false})
+}
+function peerName(s,user){
+  return s.direct?s.title:user.name
+}
+function watchScreen(id){
+  const s=current,p=s.peers.get(id),own=id===s.id
+  const track=own?s.screen:p?.video
+  if(!track||!own&&!p?.sharing)return notice(s,'正在连接共享画面，请稍后重试。')
+  if(s.watching&&s.watching!==id)endWatch(s)
+  const expanding=s.watching===id
+  if(!own&&!expanding)screenSignal(s,p,{watch:true})
+  s.watching=id
+  dlg.querySelector('h3').textContent=own?'我的共享预览':peerName(s,p.user)+' 的屏幕'
+  $('#panel').innerHTML=`<video muted autoplay playsinline controls disablepictureinpicture></video>
+    <div class="shareAudio line" hidden><button id="shareMute">静音</button><input id="shareVolume" aria-label="共享音量" type="range" min="0" max="100"><output for="shareVolume"></output></div>
+    <div class="viewerTools"><small role="status">正在加载画面…</small>
+    <button id="pip" hidden>画中画</button>
+    ${own?'':'<button id="mini">小窗观看</button>'}
+    <button id="expand">全屏</button></div>`
+  const video=$('#panel video'),label=$('.viewerTools small')
+  const stream=new MediaStream([track])
+  const audioBar=$('.shareAudio'),volume=$('#shareVolume'),mute=$('#shareMute'),pip=$('#pip')
+  const miniButton=$('#mini')
+  function status(){
+    label.textContent=own?'本机预览 · 不回放自身声音':audioBar.hidden?'仅画面':s.deaf?'已关闭收听':'含共享声音'
+  }
+  function showVolume(){
+    if(audioBar.hidden)return
+    const amount=Math.round(video.volume*100)
+    volume.value=amount
+    audioBar.querySelector('output').value=amount+'%'
+    mute.textContent=video.muted?'恢复声音':'静音共享'
+    mute.setAttribute('aria-pressed',String(video.muted))
+    p.shareVolume=video.volume
+    p.shareMuted=video.muted
+  }
+  volume.oninput=()=>{
+    video.volume=Number(volume.value)/100
+    if(video.volume>0)video.muted=false
+    showVolume()
+  }
+  mute.onclick=()=>{
+    if(video.muted&&video.volume===0)video.volume=1
+    video.muted=!video.muted
+    showVolume()
+  }
+  video.onvolumechange=showVolume
+  s.updateShareAudio=()=>{
+    const media=!own&&p.hasSound?p.mediaTrack:null
+    audioBar.hidden=!media
+    for(const t of stream.getAudioTracks())if(t!==media)stream.removeTrack(t)
+    if(media){
+      media.enabled=!s.deaf&&!p.user.silenced
+      if(!stream.getAudioTracks().includes(media))stream.addTrack(media)
+      video.volume=p.shareVolume??1
+      video.muted=!!p.shareMuted
+      showVolume()
+    }else video.muted=true
+    if(miniButton)miniButton.textContent=media?'静音小窗':'小窗观看'
+    if(video.videoWidth)status()
+  }
+  s.updateShareAudio()
+  video.srcObject=stream
+  if(!own&&sound.output&&video.setSinkId)video.setSinkId(sound.output).catch(()=>{})
+  if(document.pictureInPictureEnabled&&video.requestPictureInPicture){
+    video.disablePictureInPicture=false
+    pip.hidden=false
+    video.onenterpictureinpicture=()=>{pip.textContent='退出画中画'}
+    video.onleavepictureinpicture=()=>{pip.textContent='画中画'}
+    pip.onclick=async()=>{
+      try{
+        if(document.pictureInPictureElement===video)await document.exitPictureInPicture()
+        else await video.requestPictureInPicture()
+      }catch{label.textContent=own?'画中画暂不可用，可使用全屏。':'画中画暂不可用，可使用房间内小窗。'}
+    }
+  }
+  dlg.classList.add('viewer')
+  dlg.showModal()
+  video.play().catch(()=>{label.textContent='点击播放以开始观看'})
+  video.onplaying=status
+  const timer=setTimeout(()=>{
+    if(video.videoWidth===0)label.textContent='仍未收到画面，请检查网络，或关闭后重新观看。'
+  },7000)
+  $('#expand').onclick=async()=>{
+    try{
+      if(video.requestFullscreen)await video.requestFullscreen()
+      else video.webkitEnterFullscreen()
+    }catch{label.textContent='当前浏览器不支持全屏，可使用播放器控件放大。'}
+  }
+  let mini=false
+  if(miniButton)miniButton.onclick=()=>{mini=true;dlg.close()}
+  const cleanup=()=>{
+    clearTimeout(timer)
+    dlg.removeEventListener('close',cleanup)
+    dlg.classList.remove('viewer')
+    if(document.pictureInPictureElement===video)document.exitPictureInPicture().catch(()=>{})
+    s.updateShareAudio=null
+    video.onvolumechange=null
+    video.pause()
+    video.srcObject=null
+    s.viewerCleanup=null
+    if(current===s&&s.watching===id){
+      if(!mini)endWatch(s)
+      render()
+    }
+  }
+  s.viewerCleanup=cleanup
+  dlg.addEventListener('close',cleanup,{once:true})
+  if(expanding)render()
+}
+function shareStrip(s,peers){
+  if(!s.screen&&!peers.some(p=>p.sharing))return ''
+  const count=peers.filter(p=>p.viewing&&p.pc.connectionState==='connected').length
+  const spec=s.screen?.getSettings()
+  return `<div class="shares">
+    ${s.screen?`<div class="liveCard">
+      <button class="localPreview" onclick="watchScreen(current.id)" title="放大预览">${s.hidePreview?'放大预览':'<video muted autoplay playsinline></video>'}</button>
+      <div class="liveInfo"><b>我的共享 · ${count} 人观看</b>
+      <small>${spec.height?spec.height+'p':''} ${spec.frameRate?Math.round(spec.frameRate)+' fps':''} · ${s.screenAudio?'含声音':'仅画面'}</small>
+      <button onclick="current.hidePreview=!current.hidePreview;render()">${s.hidePreview?'显示':'隐藏'}预览</button>
+      <button id="switchShare" onclick="shareOptions(true)">切换来源</button>
+      ${s.screenAudio?'<button onclick="stopScreenAudio(current)">停止声音</button>':''}
+      <button class="stopShare" onclick="stopSharing(current)">停止共享</button></div></div>`:''}
+    ${peers.filter(p=>p.sharing).map(p=>{
+      const mini=s.watching===p.user.id&&!s.viewerCleanup
+      return `<div class="liveCard"><button class="watch" onclick="watchScreen('${p.user.id}')">
+      ${mini?'<video muted autoplay playsinline></video>':icon('screen')}
+      <span>${mini?'放大':'观看'} · ${esc(peerName(s,p.user))}</span></button>
+      ${mini?'<button class="stopShare" onclick="endWatch(current);render()">退出观看</button>':p.hasSound?'<small>含声音</small>':''}</div>`
+    }).join('')}
+  </div>`
+}
+function bindPreviews(s){
+  const preview=$('.localPreview video'),mini=$('.watch video')
+  if(preview)preview.srcObject=new MediaStream([s.screen])
+  const p=s.peers.get(s.watching)
+  if(mini&&p?.video)mini.srcObject=new MediaStream([p.video])
+}
+function playAudio(){
+  const s=current
+  s.blocked=false
+  for(const p of s.peers.values())if(p.audio.srcObject)p.audio.play().catch(()=>notice(s,'浏览器未允许播放，请检查站点声音设置'))
+  render()
+}

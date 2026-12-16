@@ -6,6 +6,22 @@
 
 临时模式下，输入昵称创建房间，点击加号复制邀请链接。默认只允许本机使用。可在另一个浏览器窗口打开链接测试，建议戴耳机防止回音。每个房间最多 6 人。昵称、主题及语音偏好保存在当前浏览器。消息仅保留本次加入后的最近 200 条，离开后清空。最后一人离开后房间清空，旧链接能以相同房间码重新创建空房间。
 
+## 代码结构
+
+- `index.html`：页面骨架。样式在 `css/style.css`。
+- `js/` 里是按顺序加载的普通脚本，共用同一个全局作用域：
+  - `spaces.js`：账号、服务器、频道、好友和私聊。
+  - `base.js`：通用工具、图标和页面状态。
+  - `settings.js`：应用设置、提示音和主题。
+  - `session.js`：首页、加入房间和服务器事件。
+  - `peers.js`：点对点连接、断线恢复和中继凭证续期。
+  - `screen.js`：屏幕共享。
+  - `audio.js`：语音设置、按键说话、麦克风和网络状态。
+  - `room.js`：房间界面、成员菜单和未读计数。
+  - `chat.js`：附件、消息操作和输入框。
+  - `main.js`：最后加载，启动页面。
+- 新增脚本时，要同时加到 `index.html`、`server.mjs` 的 `scripts` 和 `sw.js` 的缓存列表里。脚本顶层只能调用已加载文件里的函数，启动逻辑放在 `main.js`。
+
 ## 安装到手机
 
 Echo 可以作为应用安装（PWA），需要通过 HTTPS 地址访问，本机 localhost 除外。
@@ -54,7 +70,7 @@ Echo 可以作为应用安装（PWA），需要通过 HTTPS 地址访问，本�
 
 当前本机实例没有公网入口。远程使用需要准备可访问的主机、域名、对应的有效 HTTPS 证书和私钥。服务器不自动申请或续签证书，更新文件后需重启服务。以下是私用部署配置示例。
 
-1. 将 server.mjs、directory.mjs、index.html、app.js、spaces.js 放在同一目录。把 .env.example 复制为 .env，限制其读取权限。填入证书文件路径和随机的服务器共享口令。可用下面的命令生成随机值。
+1. 将 server.mjs、directory.mjs、index.html、sw.js、manifest.webmanifest 以及 js、css、icons 三个文件夹放在同一目录。把 .env.example 复制为 .env，限制其读取权限。填入证书文件路径和随机的服务器共享口令。可用下面的命令生成随机值。
 
 ```
 node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"

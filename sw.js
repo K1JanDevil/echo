@@ -1,8 +1,9 @@
 // Makes Echo installable and lets the shell open without a network.
 // Network first: online visits always get the current files; the cache is only a fallback.
 // Calls, chat and uploads are POST requests and never pass through here.
-const CACHE='echo-shell-v1'
-const SHELL=['/','/app.js','/spaces.js','/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png']
+const CACHE='echo-shell-v2'
+const SHELL=['/','/css/style.css',...['spaces','base','settings','session','peers','screen','audio','room','chat','main'].map(name=>'/js/'+name+'.js'),
+  '/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png']
 
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()))

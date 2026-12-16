@@ -1,0 +1,146 @@
+// App preferences, notification sounds, the settings dialog and theme
+// Application preferences and notifications
+const defaults={quiet:false,ring:true,dm:true,channel:true,tone:true,volume:45,pttKey:'V',reduce:false}
+let prefs={...defaults}
+try{
+  const saved=JSON.parse(localStorage.getItem('echo.preferences'))
+  for(const key in defaults)if(typeof saved?.[key]===typeof defaults[key])prefs[key]=saved[key]
+}catch{}
+if(!/^[A-Z0-9]$/.test(prefs.pttKey))prefs.pttKey='V'
+prefs.volume=Math.min(100,Math.max(0,prefs.volume))
+document.body.classList.toggle('reduce',prefs.reduce)
+const keyCode=()=> (/\d/.test(prefs.pttKey)?'Digit':'Key')+prefs.pttKey
+let toastTimer,lastTone=0,lastNote=0
+function playTone(volume,notes){
+  if(!volume||ringtone?.state!=='running')return
+  for(const [i,hz] of notes.entries()){
+    const wave=ringtone.createOscillator(),gain=ringtone.createGain()
+    const start=ringtone.currentTime+i*.18
+    wave.frequency.value=hz
+    gain.gain.setValueAtTime(0,start)
+    gain.gain.linearRampToValueAtTime(volume*.0012,start+.015)
+    gain.gain.exponentialRampToValueAtTime(.0001,start+.17)
+    wave.connect(gain).connect(ringtone.destination)
+    wave.start(start);wave.stop(start+.18)
+  }
+}
+function notifyChat(kind,sender,mentioned=false){
+  if(prefs.quiet||!prefs[kind]||callBox.open)return
+  const text=mentioned?'有人在频道中提到了你':kind==='dm'?(sender?sender+' 发来私信':'收到新的好友私信'):current?.channel?'频道有新消息':'房间有新消息'
+  const toast=document.getElementById('alertToast')
+  toast.textContent=text
+  toast.hidden=false
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>{toast.hidden=true},3500)
+  if(prefs.tone&&Date.now()-lastTone>1800){
+    playTone(prefs.volume,[760])
+    lastTone=Date.now()
+  }
+  if(window.echoDesktop&&Date.now()-lastNote>1800){
+    window.echoDesktop.notify()
+    lastNote=Date.now()
+  }
+}
+function showSettings(){
+  releaseTalk()
+  const native=window.echoDesktop
+  const codeOptions=key=>[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'].map(k=>'<option '+(k===key?'selected':'')+'>'+k+'</option>').join('')
+  const toggle=(k,title)=>`<label>${title}<input type="checkbox" name="${k}" ${prefs[k]?'checked':''}></label>`
+  const keyFields=['麦克风','收听','悬浮窗','按住发言']
+  dlg.querySelector('h3').textContent='应用设置'
+  $('#panel').innerHTML=`<form id="preferences">
+    <div class="prefTabs">${['通用','通知','快捷键'].map((name,i)=>`<button type="button" aria-pressed="${!i}">${name}</button>`).join('')}</div>
+    <div class="prefPane">
+      <label>外观<select name="appearance">${theme.innerHTML}</select></label>
+      ${toggle('reduce','减少动画')}
+      <p class="muted">设置保存在当前设备的浏览器或桌面客户端中。</p>
+      <button type="button" id="goAudio">语音设置与麦克风测试 ›</button>
+    </div>
+    <div class="prefPane" hidden>
+      ${toggle('quiet','勿扰模式')}
+      <small>关闭消息横幅、来电铃声和托盘提醒，保留未读数与接听界面。</small>
+      ${toggle('dm','好友私信提醒')}${toggle('channel','频道消息提醒')}
+      ${toggle('tone','消息提示音')}${toggle('ring','好友来电铃声')}
+      <label>提示音量<input name="volume" type="range" value="${prefs.volume}" min="0" max="100"><output id="prefVolume"></output></label>
+      <button type="button" id="tryTone">试听提示音</button>
+    </div>
+    <div class="prefPane" hidden>
+      <label>前台按住发言<select name="pttKey">${codeOptions(prefs.pttKey)}</select></label>
+      <small>在语音设置启用按键说话并开麦后生效。输入文字时不会触发。</small>
+      ${native?`<h4>Windows 全局快捷键</h4>${keyFields.map((title,i)=>`<label>${title}<span>Ctrl + Alt + <select aria-label="${title}" class="binding">${codeOptions(native.keys[i])}</select></span></label>`).join('')}<small>托盘菜单可关闭全局快捷键。关闭主窗口后通话仍会继续。</small>`:'<p class="muted">Windows 桌面版还支持后台全局快捷键。</p>'}
+    </div>
+    <div id="prefStatus" role="status"></div>
+    <div class="line"><button type="button" id="resetPrefs">恢复默认</button><button class="primary push">保存设置</button></div>
+  </form>`
+  const form=$('#preferences'),f=form.elements
+  const status=$('#prefStatus'),tabs=form.querySelectorAll('.prefTabs button')
+  function tab(n){
+    tabs.forEach((btn,i)=>btn.setAttribute('aria-pressed',i===n))
+    form.querySelectorAll('.prefPane').forEach((pane,i)=>pane.hidden=i!==n)
+  }
+  tabs.forEach((btn,i)=>btn.onclick=()=>tab(i))
+  f.appearance.value=theme.value
+  f.volume.oninput=()=>$('#prefVolume').value=f.volume.value+'%'
+  f.volume.oninput()
+  $('#tryTone').onclick=async()=>{
+    enableRingtone()
+    if(ringtone?.state==='suspended')await ringtone.resume()
+    playTone(Number(f.volume.value),[520,660])
+  }
+  $('#goAudio').onclick=()=>audioSettings()
+  const bindings=[...form.querySelectorAll('.binding')]
+  $('#resetPrefs').onclick=()=>{
+    for(const [k,v] of Object.entries(defaults)){
+      if(typeof v==='boolean')f[k].checked=v
+      else f[k].value=v
+    }
+    f.appearance.value='auto'
+    bindings.forEach((el,i)=>el.value='MDOV'[i])
+    f.volume.oninput()
+    status.textContent='点击保存后恢复默认设置'
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    if(form.dataset.busy)return
+    const keys=bindings.map(el=>el.value).join('')
+    if(new Set(keys).size!==keys.length){
+      tab(2);status.textContent='全局快捷键不能重复，请选择不同的按键。';return
+    }
+    const next={...defaults}
+    for(const [k,v] of Object.entries(defaults))next[k]=typeof v==='boolean'?f[k].checked:typeof v==='number'?Number(f[k].value):f[k].value
+    const appearance=f.appearance.value
+    form.dataset.busy='1'
+    try{
+      if(native&&keys!==native.keys)await native.save(keys)
+      prefs=next
+      theme.value=appearance
+      theme.onchange()
+      document.body.classList.toggle('reduce',prefs.reduce)
+      if(prefs.quiet)$('#alertToast').hidden=true
+      if(current?.key)render()
+      localStorage.setItem('echo.preferences',JSON.stringify(next))
+      if(form.isConnected)dlg.close()
+    }catch(err){status.textContent=err.message;tab(native?2:0)}
+    finally{delete form.dataset.busy}
+  }
+  dlg.showModal()
+}
+
+const theme=$('#theme'),systemDark=matchMedia('(prefers-color-scheme: dark)')
+function applyTheme(){
+  const dark=theme.value==='dark'||(theme.value==='auto'&&systemDark.matches)
+  document.body.classList.toggle('dark',dark)
+  // Installed app: the phone's status bar takes this colour
+  $('meta[name=theme-color]')?.setAttribute('content',dark?'#0c0e12':'#f3f4f7')
+}
+if('serviceWorker' in navigator&&isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{})
+try{
+  const saved=localStorage.getItem('echo.theme')
+  if(['auto','light','dark'].includes(saved))theme.value=saved
+}catch{}
+theme.onchange=()=>{
+  applyTheme()
+  try{localStorage.setItem('echo.theme',theme.value)}catch{}
+}
+systemDark.addEventListener('change',applyTheme)
+applyTheme()

@@ -1,0 +1,332 @@
+// Attachments, message tools and the composer
+function sizeLabel(n){
+  return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.ceil(n/1024))+' KB'
+}
+function attachmentCard(file){
+  if(!file)return ''
+  const image=file.mime.startsWith('image/')
+  return `<button type="button" class="fileCard" data-id="${file.id}" data-name="${esc(file.filename)}" data-mime="${file.mime}" onclick="openFile(this)">
+    <span class="fileGlyph">${image?'▧':'⇩'}</span><span><b>${esc(file.filename)}</b>
+    <small>${sizeLabel(file.size)} · ${image?'查看图片':'下载文件'}</small></span></button>`
+}
+async function openFile(btn){
+  const {id,name,mime}=btn.dataset
+  const area=btn.closest('#messages,#thread')
+  const label=btn.querySelector('small'),old=label.textContent
+  btn.disabled=true
+  label.textContent='正在读取…'
+  let url
+  try{
+    const res=await post('/download',{id,key:current?.key},{signal:AbortSignal.timeout(30000)})
+    if(!res.ok)throw Error()
+    const blob=new Blob([await res.arrayBuffer()],{type:mime})
+    if(!dlg.open||!area?.isConnected||!area.items.some(m=>m.file?.id===id)){label.textContent=old;return}
+    url=URL.createObjectURL(blob)
+    const link=document.createElement('a')
+    link.href=url;link.download=name;link.textContent='保存到本机';link.className='saveFile'
+    if(mime.startsWith('image/')){
+      const viewer=document.createElement('dialog')
+      viewer.className='photoViewer'
+      viewer.setAttribute('aria-label',name||'图片查看')
+      viewer.innerHTML='<div class="line"><b></b><button class="push" type="button">关闭</button></div><img><p class="muted"></p>'
+      viewer.querySelector('b').textContent=name
+      viewer.querySelector('button').onclick=()=>viewer.close()
+      const img=viewer.querySelector('img')
+      img.onerror=()=>{img.hidden=true;viewer.querySelector('p').textContent='无法显示图片，仍可保存文件。'}
+      img.src=url;img.alt=name
+      viewer.append(link)
+      showChildDialog(viewer,()=>URL.revokeObjectURL(url))
+    }else{
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(url),30000)
+    }
+    label.textContent=old
+  }catch{
+    if(url)URL.revokeObjectURL(url)
+    label.textContent='附件已过期、无权查看或网络异常'
+  }finally{btn.disabled=false}
+}
+function showChildDialog(box,cleanup){
+  const close=()=>box.close()
+  dlg.addEventListener('close',close)
+  box.onclose=()=>{
+    dlg.removeEventListener('close',close)
+    box.remove()
+    cleanup?.()
+  }
+  document.body.append(box)
+  box.showModal()
+}
+function messageTools(area,form,tools,target,room){
+  const actor=target||room.channel?accountState.me?.id:room.id
+  const input=form.querySelector('input')
+  const search=tools.querySelector('.searchChat')
+  const preview=document.createElement('div')
+  preview.className='replyDraft line'
+  preview.hidden=true
+  preview.innerHTML='<small></small><button type="button" aria-label="取消回复">×</button>'
+  form.before(preview)
+  const summary=m=>!m?'原消息已不在记录中':m.removed?'消息已撤回':(m.name?m.name+' · ':'')+(m.body||m.text||m.file?.filename||'').slice(0,70)
+  const lookup=id=>area.items?.find(m=>m.mid===id)
+  function reply(id){
+    form.replyId=id
+    preview.hidden=!id
+    preview.firstChild.textContent=id?'回复 · '+summary(lookup(id)):''
+  }
+  preview.lastChild.onclick=()=>reply()
+  tools.querySelector('.findChat').onclick=()=>{
+    search.hidden=!search.hidden
+    if(search.hidden){search.value='';area.draw();area.scrollTop=area.scrollHeight}
+    else search.focus()
+  }
+  search.oninput=()=>{area.draw();area.scrollTop=0}
+  let pins
+  if(!target&&room.channel){
+    const actions=tools.querySelector('.line')
+    actions.querySelector('small').insertAdjacentHTML('beforebegin','<button class="mentionPick" type="button">@成员</button><button class="pins" type="button" hidden></button>')
+    pins=actions.querySelector('.pins')
+    pins.onclick=()=>{
+      area.pinsOnly=!area.pinsOnly
+      area.draw()
+      area.scrollTop=area.pinsOnly?0:area.scrollHeight
+    }
+    actions.querySelector('.mentionPick').onclick=()=>{
+      const box=document.createElement('dialog')
+      box.className='messageMenu'
+      box.setAttribute('aria-label','提及成员')
+      box.innerHTML='<h3>提及成员</h3><small role="status"></small>'
+      const people=(activeSpace().people||[]).filter(p=>p.id!==actor)
+      box.querySelector('small').textContent=people.length?'选择成员后，会在光标处插入账号':'还没有其他成员'
+      for(const p of people){
+        const btn=document.createElement('button')
+        btn.textContent=p.nick+' · @'+p.login
+        btn.dataset.login=p.login
+        btn.onclick=()=>{
+          const value=(input.selectionStart?' ':'')+'@'+p.login+' '
+          if(input.value.length+value.length-input.selectionEnd+input.selectionStart>input.maxLength){
+            box.querySelector('small').textContent='消息长度不能超过 500 字'
+            return
+          }
+          input.setRangeText(value,input.selectionStart,input.selectionEnd,'end')
+          input.dispatchEvent(new Event('input'))
+          box.close()
+          input.focus()
+        }
+        box.append(btn)
+      }
+      box.insertAdjacentHTML('beforeend','<button type="button">取消</button>')
+      box.lastChild.onclick=()=>box.close()
+      showChildDialog(box)
+    }
+  }
+  area.draw=(items=area.items||[])=>{
+    area.items=items
+    reply(form.replyId)
+    const query=search.value.trim().toLowerCase()
+    if(pins){
+      const count=items.filter(m=>m.pinned).length
+      pins.hidden=!count&&!area.pinsOnly
+      pins.textContent=area.pinsOnly?'返回全部':'置顶 '+count
+      pins.setAttribute('aria-pressed',String(!!area.pinsOnly))
+    }
+    const rows=items.filter(m=>!area.pinsOnly||m.pinned).filter(m=>!query||(!m.removed&&[m.name,m.text,m.body,m.file?.filename].join(' ').toLowerCase().includes(query)))
+    area.innerHTML=rows.map(m=>{
+      const name=target?'':'<b>'+esc(m.name)+'</b>　'
+      const time=target?'<small>'+new Date(m.created).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</small>':''
+      let body='<span class="muted">消息已撤回</span>'
+      if(!m.removed){
+        const quote=m.reply?'<div class="quote">'+esc(summary(lookup(m.reply)))+'</div>':''
+        const more=m.mid&&(target||!room.silenced)?'<button class="messageMore" aria-label="消息操作" data-mid="'+m.mid+'">•••</button>':''
+        const votes=Object.values(m.reactions||{})
+        const badges=[...new Set(votes)].map(v=>'<span class="vote">'+esc(v)+' '+votes.filter(x=>x===v).length+'</span>').join('')
+        const tags=(m.pinned?'<small class="msgTag">置顶</small>':'')+(mentionsMe(m)?'<small class="msgTag">@我</small>':'')
+        body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachmentCard(m.file)+badges
+      }
+      return '<div class="'+(target?'bubble'+(m.sender===actor?' own':''):'chatRow')+'">'+name+body+time+'</div>'
+    }).join('')||'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'
+  }
+  area.onclick=e=>{
+    const btn=e.target.closest('.messageMore')
+    if(!btn||input.disabled)return
+    const m=area.items.find(v=>String(v.mid)===btn.dataset.mid)
+    if(!m)return
+    const box=document.createElement('dialog')
+    box.className='messageMenu'
+    box.setAttribute('aria-label','消息操作')
+    box.innerHTML='<h3>消息操作</h3><p></p><div class="line"></div><button data-op="reply">回复</button>'+
+      (pins&&['owner','admin'].includes(activeSpace().role)?'<button data-op="pin">'+(m.pinned?'取消置顶':'置顶')+'</button>':'')+
+      (actor&&m.author===actor?'<button data-op="edit">编辑</button><button data-op="remove">撤回</button>':'')+
+      '<button data-op="cancel">取消</button><small role="alert"></small>'
+    box.querySelector('p').textContent=summary(m)
+    for(const emoji of ['👍','❤️','😂','🎉']){
+      const b=document.createElement('button')
+      b.textContent=emoji
+      b.dataset.op='react'
+      b.setAttribute('aria-pressed',String(m.reactions?.[actor]===emoji))
+      box.querySelector('.line').append(b)
+    }
+    async function change(operation,fields={}){
+      if(box.busy||!area.isConnected||!dlg.open)return
+      box.busy=true
+      try{
+        const data={mid:m.mid,operation,...fields}
+        if(target){
+          await socialRequest({action:'change',target,...data})
+          if(area.isConnected)await loadThread()
+        }else{
+          const res=await post('/change',{key:room.key,...data},{signal:AbortSignal.timeout(10000)})
+          if(!res.ok)throw Error(await res.text()||'修改失败')
+        }
+        box.close()
+      }catch(err){box.querySelector('small').textContent=err.message}
+      finally{box.busy=false}
+    }
+    box.onclick=e=>{
+      const op=e.target.dataset.op
+      if(op==='cancel')box.close()
+      if(op==='reply'){box.close();reply(m.mid);input.focus()}
+      if(op==='pin')change(op,{pinned:!m.pinned})
+      if(op==='react')change(op,{emoji:e.target.textContent})
+      if(op==='edit'||op==='remove'){
+        const edit=op==='edit'
+        box.innerHTML='<h3>'+(edit?'编辑消息':'撤回这条消息？')+'</h3><form>'+
+          (edit?'<input required maxlength="500" aria-label="编辑消息">':'<p>撤回后，消息和附件将从会话中移除。</p>')+
+          '<button class="primary">'+(edit?'保存':'确认撤回')+'</button><button type="button" data-op="cancel">取消</button></form><small role="alert"></small>'
+        const field=box.querySelector('input')
+        if(edit){field.value=m.text??m.body??'';field.focus()}
+        box.querySelector('form').onsubmit=ev=>{ev.preventDefault();change(op,{text:field?.value})}
+      }
+    }
+    showChildDialog(box)
+  }
+  return ()=>{
+    reply()
+    if(!search.hidden||area.pinsOnly){
+      area.pinsOnly=false
+      search.hidden=true
+      search.value=''
+      area.draw()
+    }
+    area.scrollTop=area.scrollHeight
+  }
+}
+function composer(form,target){
+  const input=form.querySelector('input')
+  const room=current
+  if(room?.key){
+    const bar=document.createElement('div')
+    bar.className='line'
+    bar.id='chatCall'
+    bar.innerHTML='<div><b></b><small></small></div><button class="chatMic" type="button" onclick="mic()"></button><button class="chatEar" type="button" onclick="setDeaf(!current.deaf)"></button>'
+    $('#panel').prepend(bar)
+    queueMicrotask(()=>{if(bar.isConnected&&current===room)updateCallBar(room)})
+  }
+  const draftKey=target?'dm:'+target:room.channel?'channel:'+room.channel:'room:'+room.room
+  input.value=chatDrafts.get(draftKey)||''
+  const remember=()=>{
+    chatDrafts.delete(draftKey)
+    if(input.value)chatDrafts.set(draftKey,input.value)
+    if(chatDrafts.size>50)chatDrafts.delete(chatDrafts.keys().next().value)
+  }
+  input.addEventListener('input',remember)
+  const tools=document.createElement('div')
+  tools.className='composer'
+  tools.innerHTML=`<div class="line"><button type="button" class="attach">＋ 附件</button><button type="button" class="emojiToggle" aria-expanded="false">☺ 表情</button><button type="button" class="findChat">搜索</button><small class="push">最大 5 MB</small></div>
+    <input hidden class="searchChat" type="search" placeholder="搜索当前记录中的文字或文件名" aria-label="搜索消息">
+    <input type="file" hidden accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.zip,.mp3,.wav,.mp4,.webm">
+    <div class="emojiPicker" hidden>${['👍','❤️','😂','🎉','🔥','👏','😄','🤔','👀','👌','😭','🎮','🎧','🚀','✅','🙌'].map(v=>'<button type="button">'+v+'</button>').join('')}</div>
+    <div class="draftFile" hidden><img hidden alt="预览"><span></span><button type="button" aria-label="取消附件">×</button></div>
+    <small class="uploadNote" role="status"></small>`
+  form.after(tools)
+  const clearReply=messageTools($(target?'#thread':'#messages'),form,tools,target,room)
+  const sent=()=>{
+    if(form.isConnected||chatDrafts.get(draftKey)===input.value)chatDrafts.delete(draftKey)
+    clearReply()
+  }
+  const picker=tools.querySelector('input[type=file]'),draft=tools.querySelector('.draftFile'),image=draft.querySelector('img')
+  const note=tools.querySelector('.uploadNote'),emojis=tools.querySelector('.emojiPicker'),toggle=tools.querySelector('.emojiToggle')
+  let file=null,url=''
+  const reset=()=>{
+    if(url)URL.revokeObjectURL(url)
+    url='';file=null;picker.value='';draft.hidden=true;image.hidden=true
+    image.removeAttribute('src')
+    input.required=true;note.textContent=''
+  }
+  function select(next){
+    if(!next||input.disabled)return
+    reset()
+    if(next.size>5242880||!next.size){note.textContent='请选择非空且不超过 5 MB 的文件';return}
+    if(next.name.length>120||!picker.accept.split(',').some(ext=>next.name.toLowerCase().endsWith(ext))){
+      note.textContent='请选择常用图片、文档、音视频或 ZIP 文件，文件名最多 120 字符'
+      return
+    }
+    file=next
+    draft.hidden=false
+    input.required=false
+    draft.querySelector('span').textContent=file.name+' · '+sizeLabel(file.size)
+    if(/^image\/(png|jpeg|webp|gif)$/.test(file.type)){
+      url=URL.createObjectURL(file)
+      image.src=url
+      image.hidden=false
+    }
+    input.focus()
+  }
+  draft.querySelector('button').onclick=reset
+  tools.querySelector('.attach').onclick=()=>picker.click()
+  picker.onchange=()=>select(picker.files[0])
+  input.onpaste=e=>{
+    if(e.clipboardData.files.length){e.preventDefault();select(e.clipboardData.files[0])}
+  }
+  function showEmojis(open){
+    emojis.hidden=!open
+    toggle.setAttribute('aria-expanded',String(open))
+  }
+  toggle.onclick=()=>showEmojis(emojis.hidden)
+  emojis.onclick=e=>{
+    if(e.target.tagName!=='BUTTON'||input.disabled)return
+    const value=e.target.textContent
+    if(input.value.length+value.length-(input.selectionEnd-input.selectionStart)>500)return
+    input.setRangeText(value,input.selectionStart,input.selectionEnd,'end')
+    remember()
+    input.focus()
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const text=input.value.trim()
+    if(input.disabled||(!target&&room.silenced)||(!file&&!text))return
+    showEmojis(false)
+    if(!file&&!target){
+      send(room,{type:'chat',text,reply:form.replyId})
+      sent()
+      input.value=''
+      return
+    }
+    input.disabled=true
+    const buttons=[form.querySelector('button'),...tools.querySelectorAll('button')]
+    for(const b of buttons)b.disabled=true
+    try{
+      if(!file){
+        await loadThread(text,form.replyId)
+        sent()
+        input.value=''
+        return
+      }
+      note.textContent='正在发送…'
+      const meta={filename:file.name,text,reply:form.replyId,...(target?{viewer:accountState.me.id,target}:{key:room.key})}
+      const res=await fetch('/upload',{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-Echo-File':encodeURIComponent(JSON.stringify(meta))},signal:AbortSignal.timeout(60000)})
+      if(!res.ok){note.textContent=(await res.text())||'附件发送失败';return}
+      reset();sent();input.value=''
+      if(target&&target===conversation&&form.isConnected&&dlg.open)await loadThread().catch(socialError)
+    }catch(err){note.textContent=file?'连接异常，请检查消息是否已送达':err.message}
+    finally{
+      input.disabled=false
+      for(const b of buttons)b.disabled=false
+      if(form.isConnected&&dlg.open&&!callBox.open)input.focus()
+    }
+  }
+  const observer=new MutationObserver(()=>{
+    if(!form.isConnected||!dlg.open){reset();observer.disconnect()}
+  })
+  observer.observe($('#panel'),{childList:true})
+  observer.observe(dlg,{attributes:true,attributeFilter:['open']})
+}
