@@ -6,7 +6,9 @@ import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 
 const token=()=>randomBytes(18).toString('base64url')
-const files=new Map([['/','index.html'],['/app.js','app.js'],['/spaces.js','spaces.js']])
+const files=new Map([['/','index.html'],['/app.js','app.js'],['/spaces.js','spaces.js'],['/sw.js','sw.js'],
+  ['/manifest.webmanifest','manifest.webmanifest'],...['icon-192.png','icon-512.png','icon-maskable-512.png','apple-touch-icon.png'].map(name=>['/icons/'+name,'icons/'+name])])
+const types={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',webmanifest:'application/manifest+json; charset=utf-8',png:'image/png'}
 const safe=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n
 const hash=value=>createHash('sha256').update(value).digest()
 const maxUpload=5*1024*1024
@@ -117,9 +119,12 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
     res.setHeader('X-Content-Type-Options','nosniff')
     try{
       if(req.method==='GET'&&files.has(req.url)){
-        res.setHeader('Content-Type',req.url==='/'?'text/html; charset=utf-8':'text/javascript; charset=utf-8')
-        const content=readFileSync(new URL(files.get(req.url),import.meta.url),'utf8')
-        return res.end(req.url==='/'&&password?content.replace('<html lang="zh-CN">','<html lang="zh-CN" data-locked>'):content)
+        const file=files.get(req.url)
+        res.setHeader('Content-Type',types[file.split('.').pop()])
+        const content=readFileSync(new URL(file,import.meta.url))
+        if(req.url!=='/')return res.end(content)
+        const page=content.toString('utf8')
+        return res.end(password?page.replace('<html lang="zh-CN">','<html lang="zh-CN" data-locked>'):page)
       }
       if(req.method!=='POST')return end(404)
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return end(403)

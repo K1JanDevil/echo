@@ -14,6 +14,19 @@ test('private server, room limits and temporary relay credentials',async t=>{
   const base=(tls?'https':'http')+'://127.0.0.1:'+server.address().port
   const html=await (await fetch(base)).text()
   assert.ok(html.includes('data-locked')&&!html.includes(password))
+  const manifest=await fetch(base+'/manifest.webmanifest')
+  assert.match(manifest.headers.get('content-type'),/^application\/manifest\+json/)
+  const app=await manifest.json()
+  assert.equal(app.display,'standalone')
+  for(const {src,sizes} of app.icons){
+    const icon=await fetch(base+src)
+    assert.equal(icon.headers.get('content-type'),'image/png')
+    const bytes=Buffer.from(await icon.arrayBuffer())
+    assert.equal(bytes.subarray(1,4).toString(),'PNG')
+    assert.equal(bytes.readUInt32BE(16)+'x'+bytes.readUInt32BE(20),sizes)
+  }
+  assert.match((await fetch(base+'/sw.js')).headers.get('content-type'),/^text\/javascript/)
+  assert.equal((await fetch(base+'/icons/make-icons.ps1')).status,404)
   const room='a'.repeat(24)
   const post=(body,path='/join')=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
   const data={room,title:'Echo',name:'Xin',password}

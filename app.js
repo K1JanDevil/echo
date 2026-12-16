@@ -132,8 +132,12 @@ function showSettings(){
 
 const theme=$('#theme'),systemDark=matchMedia('(prefers-color-scheme: dark)')
 function applyTheme(){
-  document.body.classList.toggle('dark',theme.value==='dark'||(theme.value==='auto'&&systemDark.matches))
+  const dark=theme.value==='dark'||(theme.value==='auto'&&systemDark.matches)
+  document.body.classList.toggle('dark',dark)
+  // Installed app: the phone's status bar takes this colour
+  $('meta[name=theme-color]')?.setAttribute('content',dark?'#0c0e12':'#f3f4f7')
 }
+if('serviceWorker' in navigator&&isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{})
 try{
   const saved=localStorage.getItem('echo.theme')
   if(['auto','light','dark'].includes(saved))theme.value=saved

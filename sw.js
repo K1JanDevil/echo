@@ -1,0 +1,38 @@
+// Makes Echo installable and lets the shell open without a network.
+// Network first: online visits always get the current files; the cache is only a fallback.
+// Calls, chat and uploads are POST requests and never pass through here.
+const CACHE='echo-shell-v1'
+const SHELL=['/','/app.js','/spaces.js','/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png']
+
+self.addEventListener('install',event=>{
+  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()))
+})
+
+self.addEventListener('activate',event=>{
+  event.waitUntil(caches.keys()
+    .then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key))))
+    .then(()=>self.clients.claim()))
+})
+
+self.addEventListener('fetch',event=>{
+  const {request}=event
+  if(request.method!=='GET')return
+  const url=new URL(request.url)
+  if(url.origin!==location.origin)return
+  const shell=request.mode==='navigate'?'/':url.pathname
+  if(!SHELL.includes(shell))return
+  event.respondWith((async()=>{
+    try{
+      const response=await fetch(request)
+      if(response.ok){
+        const copy=response.clone()
+        event.waitUntil(caches.open(CACHE).then(cache=>cache.put(shell,copy)))
+      }
+      return response
+    }catch(error){
+      const cached=await caches.match(shell)
+      if(cached)return cached
+      throw error
+    }
+  })())
+})
