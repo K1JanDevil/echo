@@ -1,0 +1,683 @@
+import {DatabaseSync} from 'node:sqlite'
+import {randomBytes,scrypt,timingSafeEqual,createHash} from 'node:crypto'
+import {promisify} from 'node:util'
+
+const derive=promisify(scrypt)
+const token=()=>randomBytes(18).toString('base64url')
+const hash=value=>createHash('sha256').update(value).digest('hex')
+function check(ok,message='请求无效',status=400){
+  if(!ok)throw Object.assign(new Error(message),{status})
+}
+function field(value,max){
+  check(typeof value==='string'&&value.trim()&&value.length<=max,'请检查输入内容和长度')
+  return value.trim()
+}
+export function modify(meta,actor,data){
+  check(!meta.removed,'消息已撤回',409)
+  if(data.operation==='react'){
+    check(['👍','❤️','😂','🎉'].includes(data.emoji))
+    const reactions={...meta.reactions}
+    if(reactions[actor]===data.emoji)delete reactions[actor]
+    else reactions[actor]=data.emoji
+    return {...meta,reactions}
+  }
+  check(actor&&actor===meta.author,'只能修改自己的消息',403)
+  if(data.operation==='remove')return {author:actor,removed:true}
+  check(data.operation==='edit')
+  field(data.text,500)
+  return {...meta,edited:true}
+}
+export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},moderate=()=>{},live={}){
+  const db=new DatabaseSync(file)
+  db.exec(`
+    PRAGMA foreign_keys=ON;
+    PRAGMA busy_timeout=3000;
+    CREATE TABLE IF NOT EXISTS accounts(
+      id TEXT PRIMARY KEY,login TEXT UNIQUE,salt TEXT,secret BLOB,nick TEXT,color INTEGER);
+    CREATE TABLE IF NOT EXISTS avatars(account TEXT PRIMARY KEY REFERENCES accounts,photo TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY,label TEXT,invite TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS members(
+      space TEXT REFERENCES spaces,account TEXT REFERENCES accounts,role TEXT,
+      PRIMARY KEY(space,account));
+    CREATE TABLE IF NOT EXISTS announcements(
+      space TEXT PRIMARY KEY REFERENCES spaces,body TEXT NOT NULL,author TEXT NOT NULL,updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS badges(
+      id TEXT PRIMARY KEY,space TEXT REFERENCES spaces,label TEXT NOT NULL,color INTEGER NOT NULL,
+      version INTEGER NOT NULL,UNIQUE(space,label),UNIQUE(space,id));
+    CREATE TABLE IF NOT EXISTS badge_members(
+      space TEXT,badge TEXT,account TEXT,PRIMARY KEY(space,badge,account),
+      FOREIGN KEY(space,badge) REFERENCES badges(space,id) ON DELETE CASCADE,
+      FOREIGN KEY(space,account) REFERENCES members(space,account) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS channels(
+      id TEXT PRIMARY KEY,space TEXT REFERENCES spaces,category TEXT,label TEXT,
+      UNIQUE(space,category,label));
+    CREATE TABLE IF NOT EXISTS badge_grants(
+      badge TEXT REFERENCES badges ON DELETE CASCADE,permission TEXT NOT NULL,PRIMARY KEY(badge,permission));
+    CREATE TABLE IF NOT EXISTS channel_limits(
+      channel TEXT PRIMARY KEY REFERENCES channels ON DELETE CASCADE,capacity INTEGER NOT NULL CHECK(capacity BETWEEN 1 AND 6));
+    CREATE TABLE IF NOT EXISTS space_events(
+      id INTEGER PRIMARY KEY,space TEXT REFERENCES spaces,actor TEXT NOT NULL,action TEXT NOT NULL,detail TEXT NOT NULL,created INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS events_by_space ON space_events(space,id);
+    CREATE TABLE IF NOT EXISTS channel_positions(
+      channel TEXT PRIMARY KEY REFERENCES channels ON DELETE CASCADE,position INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS channel_access(
+      channel TEXT PRIMARY KEY REFERENCES channels ON DELETE CASCADE,mode TEXT NOT NULL,salt TEXT,secret BLOB);
+    CREATE TABLE IF NOT EXISTS channel_mutes(
+      channel TEXT REFERENCES channels ON DELETE CASCADE,account TEXT REFERENCES accounts,PRIMARY KEY(channel,account));
+    CREATE TABLE IF NOT EXISTS messages(
+      id INTEGER PRIMARY KEY,channel TEXT REFERENCES channels,nick TEXT,body TEXT);
+    CREATE TABLE IF NOT EXISTS links(
+      pair TEXT PRIMARY KEY,sender TEXT REFERENCES accounts,recipient TEXT REFERENCES accounts,
+      accepted INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS availability(
+      account TEXT PRIMARY KEY REFERENCES accounts,mode TEXT NOT NULL,signature TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS friend_groups(
+      pair TEXT REFERENCES links ON DELETE CASCADE,owner TEXT REFERENCES accounts,
+      label TEXT NOT NULL,PRIMARY KEY(pair,owner));
+    CREATE TABLE IF NOT EXISTS contact_settings(
+      pair TEXT REFERENCES links ON DELETE CASCADE,owner TEXT REFERENCES accounts,
+      alias TEXT NOT NULL,muted INTEGER NOT NULL,PRIMARY KEY(pair,owner));
+    CREATE TABLE IF NOT EXISTS blocks(
+      pair TEXT,owner TEXT REFERENCES accounts,target TEXT REFERENCES accounts,
+      PRIMARY KEY(pair,owner));
+    CREATE TABLE IF NOT EXISTS private_messages(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,pair TEXT REFERENCES links ON DELETE CASCADE,
+      sender TEXT REFERENCES accounts,body TEXT,created INTEGER,unread INTEGER DEFAULT 1);
+    CREATE INDEX IF NOT EXISTS conversation ON private_messages(pair,id);
+    CREATE TABLE IF NOT EXISTS attachments(
+      id TEXT PRIMARY KEY, filename TEXT NOT NULL, mime TEXT NOT NULL, bytes BLOB NOT NULL,
+      channel_msg INTEGER UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+      private_msg INTEGER UNIQUE REFERENCES private_messages(id) ON DELETE CASCADE,
+      CHECK ((channel_msg IS NULL) != (private_msg IS NULL)));
+  `)
+  const get=(sql,...args)=>db.prepare(sql).get(...args)
+  const all=(sql,...args)=>db.prepare(sql).all(...args)
+  const run=(sql,...args)=>db.prepare(sql).run(...args)
+  for(const table of ['messages','private_messages']){
+    if(!all(`PRAGMA table_info(${table})`).some(c=>c.name==='extras'))db.exec(`ALTER TABLE ${table} ADD COLUMN extras TEXT`)
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS channel_history ON messages(channel,id)')
+  if(!get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_reads'")){
+    db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS channel_reads(
+        channel TEXT REFERENCES channels ON DELETE CASCADE, account TEXT REFERENCES accounts,
+        through INTEGER NOT NULL, PRIMARY KEY(channel,account));
+      INSERT OR IGNORE INTO channel_reads
+        SELECT c.id,m.account,max(t.id) FROM channels c JOIN members m ON m.space=c.space
+        JOIN messages t ON t.channel=c.id GROUP BY c.id,m.account;
+      COMMIT;`)
+  }
+  const sessions=new Map()
+  const calls=new Map()
+  function finishCall(c){
+    if(!c||calls.get(c.from)!==c)return
+    clearTimeout(c.timer)
+    calls.delete(c.from)
+    calls.delete(c.to)
+    closeVoice(c.id)
+  }
+  const blocked=pair=>!!get('SELECT 1 FROM blocks WHERE pair=?',pair)
+  function callState(id){
+    const c=calls.get(id)
+    if(!c)return null
+    const incoming=c.to===id
+    const other=profile(incoming?c.from:c.to)
+    const pair=[id,other.id].sort().join(':')
+    if(blocked(pair)){finishCall(c);return null}
+    other.nick=get('SELECT alias FROM contact_settings WHERE pair=? AND owner=?',pair,id)?.alias||other.nick
+    return {id:c.id,incoming,accepted:c.accepted,other}
+  }
+  const presence=id=>get('SELECT mode,signature FROM availability WHERE account=?',id)||{mode:'online',signature:''}
+  function callAction(id,data){
+    const c=calls.get(id)
+    if(data.action==='dial'){
+      const to=field(data.target,24)
+      const pair=[id,to].sort().join(':')
+      check(!blocked(pair)&&get('SELECT accepted FROM links WHERE pair=?',pair)?.accepted,'仅能呼叫好友',403)
+      const {mode}=presence(to)
+      check(online(to)&&mode!=='invisible','好友当前不在线',409)
+      check(mode!=='busy','好友正在忙，暂不接听语音',409)
+      check(!c&&!calls.has(to),'正在通话中',409)
+      const next={id:token(),from:id,to,accepted:false,joined:new Set()}
+      next.timer=setTimeout(()=>finishCall(next),30000)
+      calls.set(id,next)
+      calls.set(to,next)
+    }else{
+      check(c&&c.id===data.call,'通话已结束',409)
+      if(data.action==='answer'){
+        check(c.to===id&&!c.accepted,'无法接听',403)
+        c.accepted=true
+        clearTimeout(c.timer)
+        c.timer=setTimeout(()=>finishCall(c),20000)
+      }else if(data.action==='end')finishCall(c)
+      else check(false)
+    }
+    return {call:callState(id)}
+  }
+  function enterCall(req,key){
+    const {id}=session(req)
+    const c=calls.get(id)
+    if(!c?.accepted||c.id!==key||c.joined.has(id))return
+    const me=profile(id)
+    return {account:id,name:me.nick,photo:me.photo,color:me.color,title:callState(id).other.nick,
+      connect(){
+        c.joined.add(id)
+        if(c.joined.size===2)clearTimeout(c.timer)
+      },
+      end:()=>finishCall(c)}
+  }
+  const online=id=>{
+    const now=Date.now()
+    for(const s of sessions.values())if(s.id===id&&s.until>now&&s.seen>now-45000)return true
+    return false
+  }
+  function friends(id,data){
+    const {action}=data
+    if(action==='presence'){
+      check(['online','away','busy','invisible'].includes(data.mode),'请选择有效状态')
+      check(typeof data.signature==='string'&&data.signature.length<=60,'签名最多 60 个字符')
+      run('INSERT OR REPLACE INTO availability VALUES(?,?,?)',id,data.mode,data.signature.trim())
+      const c=calls.get(id)
+      if(c?.to===id&&!c.accepted&&['busy','invisible'].includes(data.mode))finishCall(c)
+    }else if(action){
+      const target=action==='request'
+        ?get('SELECT id FROM accounts WHERE login=?',field(data.handle,24).toLowerCase())?.id
+        :field(data.target,24)
+      check(target&&target!==id,'请填写其他用户的正确账号')
+      const pair=[id,target].sort().join(':')
+      const link=get('SELECT * FROM links WHERE pair=?',pair)
+      if(action==='block'){
+        check(link,'联系人已变更',409)
+        run('INSERT OR IGNORE INTO blocks VALUES(?,?,?)',pair,id,target)
+        if(!link.accepted)run('DELETE FROM links WHERE pair=?',pair)
+        const c=calls.get(id)
+        if(c&&(c.from===target||c.to===target))finishCall(c)
+      }else if(action==='unblock'){
+        run('DELETE FROM blocks WHERE pair=? AND owner=?',pair,id)
+      }else if(blocked(pair)){
+        check(false,'当前无法与该账号联系',403)
+      }else if(action==='settings'){
+        check(link?.accepted,'只能设置好友备注',403)
+        check(typeof data.alias==='string'&&data.alias.length<=24&&typeof data.muted==='boolean','请检查备注和通知设置')
+        check(data.group===undefined||typeof data.group==='string'&&data.group.length<=16,'分组名称最多 16 个字符')
+        db.exec('BEGIN IMMEDIATE')
+        try{
+          run('INSERT OR REPLACE INTO contact_settings VALUES(?,?,?,?)',pair,id,data.alias.trim(),Number(data.muted))
+          if(data.group!==undefined){
+            if(data.group.trim())run('INSERT OR REPLACE INTO friend_groups VALUES(?,?,?)',pair,id,data.group.trim())
+            else run('DELETE FROM friend_groups WHERE pair=? AND owner=?',pair,id)
+          }
+          db.exec('COMMIT')
+        }catch(e){db.exec('ROLLBACK');throw e}
+      }else if(action==='request'){
+        check(!link,link?.accepted?'已是好友':'已有待处理的申请',409)
+        run('INSERT INTO links(pair,sender,recipient) VALUES(?,?,?)',pair,id,target)
+      }else if(action==='approve'){
+        check(link?.recipient===id&&!link.accepted,'没有待处理的申请',403)
+        run('UPDATE links SET accepted=1 WHERE pair=?',pair)
+      }else if(action==='remove'||action==='cancel'){
+        check(link&&!!link.accepted===(action==='remove'),'关系已变更，请刷新',409)
+        run('DELETE FROM links WHERE pair=?',pair)
+        const c=calls.get(id)
+        if(c&&(c.from===target||c.to===target))finishCall(c)
+      }else{
+        check(link?.accepted,'只有好友可以私聊',403)
+        if(action==='send'){
+          recordPrivate(pair,id,field(data.text,500),data.reply)
+        }else if(action==='change'){
+          change('private_msg',pair,id,data)
+        }else if(action==='read'){
+          check(Number.isSafeInteger(data.through))
+          run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
+        }else check(action==='thread')
+        return {messages:history('private_msg',pair)}
+      }
+    }
+    const contacts=all('SELECT * FROM links WHERE (sender=? OR recipient=?) AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pair=links.pair)',id,id).map(link=>{
+      const outgoing=id===link.sender
+      const other=outgoing?link.recipient:link.sender
+      const status=link.accepted?'friend':outgoing?'sent':'received'
+      const p={...profile(other),status}
+      if(link.accepted){
+        const settings=get('SELECT alias,muted FROM contact_settings WHERE pair=? AND owner=?',link.pair,id)
+        p.alias=settings?.alias||''
+        p.muted=!!settings?.muted
+        p.group=get('SELECT label FROM friend_groups WHERE pair=? AND owner=?',link.pair,id)?.label||''
+        const {mode,signature}=presence(other)
+        p.online=online(other)&&mode!=='invisible'
+        p.mode=p.online?mode:'offline'
+        p.signature=signature
+        p.unread=get(`SELECT count(*) AS n FROM private_messages WHERE pair=? AND sender=? AND unread=1
+          AND json_extract(extras,'$.removed') IS NOT 1`,link.pair,other).n
+      }
+      return p
+    })
+    for(const {target} of all('SELECT target FROM blocks WHERE owner=?',id)){
+      contacts.push({...profile(target),status:'blocked'})
+    }
+    return {contacts,presence:presence(id),call:callState(id)}
+  }
+  const role=(space,id)=>get('SELECT role FROM members WHERE space=? AND account=?',space,id)?.role
+  const profile=id=>get('SELECT id,login,nick,color,photo FROM accounts LEFT JOIN avatars ON account=id WHERE id=?',id)
+  const cookieName=req=>'echo_session_'+req.socket.localPort
+  function session(req){
+    const prefix=cookieName(req)+'='
+    const cookie=req.headers.cookie?.split(/; */).find(v=>v.startsWith(prefix))
+    const key=hash(cookie?.slice(prefix.length)||'')
+    const value=sessions.get(key)
+    return {key,id:value?.until>Date.now()?value.id:null}
+  }
+  const grantNames=new Map([['announcement','管理公告'],['channel','新建频道'],['audit','查看操作日志']])
+  const capacity=channel=>get('SELECT capacity FROM channel_limits WHERE channel=?',channel)?.capacity??6
+  function allowed(space,id,op){
+    const rank=role(space,id)
+    if(!rank)return false
+    return rank!=='member'||grantNames.has(op)&&!!get(`SELECT 1 FROM badge_members m JOIN badge_grants g ON g.badge=m.badge
+      WHERE m.space=? AND m.account=? AND g.permission=?`,space,id,op)
+  }
+  function audit(space,actor,action,detail=''){
+    run('INSERT INTO space_events(space,actor,action,detail,created) VALUES(?,?,?,?,?)',space,profile(actor).login,action,detail,Date.now())
+    run('DELETE FROM space_events WHERE space=? AND id NOT IN (SELECT id FROM space_events WHERE space=? ORDER BY id DESC LIMIT 100)',space,space)
+  }
+  function community(space,rank,viewer){
+    const announcement=get('SELECT body,author,updated FROM announcements WHERE space=?',space)||null
+    const badges=all('SELECT id,label,color,version FROM badges WHERE space=? ORDER BY rowid',space)
+    const byAccount=new Map()
+    for(const b of badges){
+      b.permissions=all('SELECT permission FROM badge_grants WHERE badge=? ORDER BY permission',b.id).map(r=>r.permission)
+      b.members=all('SELECT account FROM badge_members WHERE space=? AND badge=?',space,b.id).map(r=>r.account)
+      for(const id of b.members){
+        if(!byAccount.has(id))byAccount.set(id,[])
+        byAccount.get(id).push(b.id)
+      }
+    }
+    return {announcement,badges,channels:channelsFor(space,rank,byAccount,viewer)}
+  }
+  function updateBadgeGroup(space,data,actor){
+    const key=data.badge===undefined?token():field(data.badge,24)
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      const old=get('SELECT version,label FROM badges WHERE space=? AND id=?',space,key)
+      const existing=all('SELECT permission FROM badge_grants WHERE badge=?',key).map(r=>r.permission)
+      const permissions=data.permissions===undefined?existing:data.permissions
+      check(Array.isArray(permissions)&&permissions.every(p=>grantNames.has(p)),'身份组权限无效')
+      check(role(space,actor)==='owner'||!existing.length&&!permissions.length,'仅服主可管理带权限的身份组',403)
+      if(data.badge!==undefined){
+        check(old&&old.version===data.version,'身份组已变更，请刷新后重试',409)
+      }
+      if(data.op==='deleteBadge'){
+        check(data.badge!==undefined)
+        run('DELETE FROM badges WHERE space=? AND id=?',space,key)
+        audit(space,actor,'删除身份组',old.label)
+      }else{
+        const label=field(data.label,16)
+        check(!['服主','管理员','成员'].includes(label),'请使用系统角色以外的名称')
+        check(Number.isInteger(data.color)&&data.color>=0&&data.color<6)
+        check(Array.isArray(data.members)&&data.members.every(id=>typeof id==='string'&&role(space,id)),'成员名单已变化，请刷新')
+        check(!get('SELECT id FROM badges WHERE space=? AND label=? AND id<>?',space,label,key),'身份组名称已存在',409)
+        if(data.badge===undefined){
+          run('INSERT INTO badges VALUES(?,?,?,?,1)',key,space,label,data.color)
+        }else{
+          run('UPDATE badges SET label=?,color=?,version=version+1 WHERE space=? AND id=?',label,data.color,space,key)
+          run('DELETE FROM badge_members WHERE space=? AND badge=?',space,key)
+        }
+        for(const member of new Set(data.members))run('INSERT INTO badge_members VALUES(?,?,?)',space,key,member)
+        run('DELETE FROM badge_grants WHERE badge=?',key)
+        for(const permission of new Set(permissions))run('INSERT INTO badge_grants VALUES(?,?)',key,permission)
+        const rights=permissions.map(p=>grantNames.get(p)).join('、')||'仅展示'
+        audit(space,actor,old?'修改身份组':'新建身份组',label+' · '+new Set(data.members).size+' 人 · '+rights)
+      }
+      db.exec('COMMIT')
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
+  function channelsFor(space,rank,byAccount,viewer){
+    const {login}=get('SELECT login FROM accounts WHERE id=?',viewer)
+    const rows=all(`SELECT c.id,category,label,COALESCE(a.mode,'open') AS access
+      FROM channels c LEFT JOIN channel_access a ON a.channel=c.id
+      LEFT JOIN channel_positions p ON p.channel=c.id
+      WHERE c.space=? ORDER BY COALESCE(p.position,c.rowid)`,space)
+    for(const c of rows){
+      c.capacity=capacity(c.id)
+      const manager=rank!=='member'
+      if(manager)c.silenced=all(`SELECT m.account FROM channel_mutes m JOIN channels c ON c.id=m.channel
+        JOIN members b ON b.space=c.space AND b.account=m.account WHERE m.channel=?`,c.id).map(m=>m.account)
+      if(manager||c.access==='open'){
+        c.listeners=live.list(c.id,manager,byAccount)
+        c.through=readThrough(c.id,viewer)
+        Object.assign(c,get(`SELECT count(*) AS unread,
+          count(CASE WHEN EXISTS (SELECT 1 FROM json_each(extras,'$.mentions') WHERE value=?) THEN 1 END) AS mentions
+          FROM messages WHERE channel=? AND id>? AND json_extract(extras,'$.author') IS NOT ?
+          AND json_extract(extras,'$.removed') IS NOT 1`,login,c.id,c.through,viewer))
+      }
+    }
+    return rows
+  }
+  function reorder(space,key,{step,anchor,side}){
+    const drag=anchor!==undefined
+    if(drag)check(typeof anchor==='string'&&anchor!==key&&['before','after'].includes(side),'排序目标无效')
+    else check(step===1||step===-1,'排序方向无效')
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      const rows=all(`SELECT c.id,COALESCE(p.position,c.rowid) AS pos FROM channels c
+        LEFT JOIN channel_positions p ON p.channel=c.id
+        WHERE c.space=? AND c.category=(SELECT category FROM channels WHERE id=?) ORDER BY pos`,space,key)
+      const index=rows.findIndex(c=>c.id===key)
+      const ids=rows.map(row=>row.id)
+      ids.splice(index,1)
+      const target=drag?ids.indexOf(anchor):index+step
+      check(index>=0&&target>=0&&target<rows.length,'仅支持同一分类内排序，请刷新',409)
+      const dest=target+Number(drag&&side==='after')
+      ids.splice(dest,0,key)
+      for(let i=Math.min(index,dest);i<=Math.max(index,dest);i++){
+        run('INSERT OR REPLACE INTO channel_positions VALUES(?,?)',ids[i],rows[i].pos)
+      }
+      db.exec('COMMIT')
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
+  function info(id){
+    const spaces=all('SELECT s.id,s.label,m.role FROM spaces s JOIN members m ON s.id=m.space WHERE m.account=? ORDER BY m.rowid',id)
+    for(const space of spaces){
+      if(space.role!=='member')space.invite=get('SELECT invite FROM spaces WHERE id=?',space.id).invite
+      Object.assign(space,community(space.id,space.role,id))
+      space.people=people(space.id)
+    }
+    return {me:profile(id),spaces}
+  }
+  const people=space=>all('SELECT a.id,a.nick,a.color,a.login,m.role,v.photo FROM accounts a JOIN members m ON a.id=m.account LEFT JOIN avatars v ON a.id=v.account WHERE m.space=? ORDER BY m.rowid',space)
+  const policy=key=>get('SELECT * FROM channel_access WHERE channel=?',key)
+  const silenced=(key,id)=>!!get('SELECT 1 FROM channel_mutes WHERE channel=? AND account=?',key,id)
+  async function channel(req,key,password){
+    const {id}=session(req)
+    if(!id||typeof key!=='string')return
+    const row=get('SELECT * FROM channels WHERE id=?',key)
+    if(!row||!role(row.space,id))return
+    const access=policy(key)
+    if(role(row.space,id)==='member'&&access){
+      check(access.mode==='password','该频道仅限管理员',403)
+      check(typeof password==='string'&&password.length<=128,'请输入频道密码',401)
+      const secret=await derive(password,access.salt,64)
+      check(session(req).id===id&&role(row.space,id)&&policy(key)?.salt===access.salt,'权限已变更，请刷新',403)
+      check(timingSafeEqual(access.secret,secret),'频道密码不正确',401)
+    }
+    const me=profile(id)
+    return {through:readThrough(key,id),capacity:capacity(key),silenced:silenced(key,id),name:me.nick,color:me.color,photo:me.photo,title:row.label,history:history('channel_msg',key),account:id,space:row.space}
+  }
+  function readThrough(key,id){
+    return get('SELECT through FROM channel_reads WHERE channel=? AND account=?',key,id)?.through||0
+  }
+  function markRead(key,id,through){
+    if(!key||!id||!Number.isSafeInteger(through))return false
+    return !!run(`INSERT INTO channel_reads SELECT channel,?,id FROM messages WHERE channel=? AND id=?
+      ON CONFLICT(channel,account) DO UPDATE SET through=max(through,excluded.through)`,id,key,through).changes
+  }
+  function mentions(key,text){
+    const names=new Set(Array.from(text.toLowerCase().matchAll(/(?<![a-z0-9_@.-])@([a-z0-9_-]{3,24})(?![a-z0-9_-])/g),m=>m[1]))
+    return [...names].filter(login=>get(`SELECT 1 FROM accounts a JOIN members m ON m.account=a.id
+      JOIN channels c ON c.space=m.space WHERE c.id=? AND a.login=?`,key,login))
+  }
+  function change(column,key,actor,data){
+    const dm=column==='private_msg'
+    const table=dm?'private_messages':'messages',scope=dm?'pair':'channel'
+    check(Number.isSafeInteger(data.mid))
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      const row=get(`SELECT * FROM ${table} WHERE ${scope}=? AND id=?`,key,data.mid)
+      check(row,'消息已过期',404)
+      let meta={author:row.sender,...JSON.parse(row.extras)}
+      if(!dm&&data.operation==='pin'){
+        check(['owner','admin'].includes(role(get('SELECT space FROM channels WHERE id=?',key).space,actor)),'仅服主和管理员可以置顶',403)
+        check(!meta.removed&&typeof data.pinned==='boolean')
+        meta.pinned=data.pinned
+      }else meta=modify(meta,actor,data)
+      if(!dm&&data.operation==='edit')meta.mentions=mentions(key,data.text)
+      const text=meta.removed?'':data.operation==='edit'?data.text.trim():row.body
+      run(`UPDATE ${table} SET body=?,extras=? WHERE id=?`,text,JSON.stringify(meta),row.id)
+      if(meta.removed)run(`DELETE FROM attachments WHERE ${column}=?`,row.id)
+      db.exec('COMMIT')
+      return {text,...meta}
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
+  function history(column,key){
+    const query=column==='channel_msg'
+      ?'SELECT id,extras,nick AS name,body AS text FROM messages WHERE channel=? ORDER BY id DESC LIMIT 50'
+      :'SELECT id,extras,sender,body,created FROM private_messages WHERE pair=? ORDER BY id DESC LIMIT 100'
+    return all(`SELECT m.*,a.id AS fid,a.filename,a.mime,length(a.bytes) AS size
+      FROM (${query}) m LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,key)
+      .map(({fid,filename,mime,size,extras,...m})=>({...m,mid:m.id,author:m.sender,...JSON.parse(extras),
+        ...(fid?{file:{id:fid,filename,mime,size}}:{})}))
+  }
+  function reference(table,scope,key,reply){
+    if(Number.isSafeInteger(reply)&&get(`SELECT id FROM ${table} WHERE ${scope}=? AND id=?`,key,reply))return reply
+  }
+  function recordPrivate(pair,id,text,reply){
+    const extras=JSON.stringify({reply:reference('private_messages','pair',pair,reply)})
+    const row=run('INSERT INTO private_messages(pair,sender,body,created,extras) VALUES(?,?,?,?,?)',pair,id,text,Date.now(),extras)
+    run('DELETE FROM private_messages WHERE pair=? AND id NOT IN (SELECT id FROM private_messages WHERE pair=? ORDER BY id DESC LIMIT 100)',pair,pair)
+    return row.lastInsertRowid
+  }
+  function record(key,name,text,author,reply){
+    const extras={author,mentions:mentions(key,text),reply:reference('messages','channel',key,reply)}
+    const row=run('INSERT INTO messages(channel,nick,body,extras) VALUES(?,?,?,?)',key,name,text,JSON.stringify(extras))
+    run('DELETE FROM messages WHERE channel=? AND id NOT IN (SELECT id FROM messages WHERE channel=? ORDER BY id DESC LIMIT 50)',key,key)
+    return {mid:row.lastInsertRowid,...extras}
+  }
+  function saveFile(req,member,data,file,bytes){
+    const {id}=session(req)
+    const text=data.text
+    let pair
+    if(member){
+      check(id&&member.account===id&&role(member.space,id),'已不在该频道',403)
+    }else{
+      check(id&&id===data.viewer&&typeof data.target==='string','请重新登录',403)
+      pair=[id,data.target].sort().join(':')
+      check(!blocked(pair)&&get('SELECT accepted FROM links WHERE pair=?',pair)?.accepted,'只能向好友发送文件',403)
+    }
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      const cid=member?record(member.channel,member.user.name,text,id,data.reply):null
+      const pid=member?null:recordPrivate(pair,id,text,data.reply)
+      run('INSERT INTO attachments VALUES(?,?,?,?,?,?)',file.id,file.filename,file.mime,bytes,cid?.mid??null,pid)
+      db.exec('COMMIT')
+      return cid
+    }catch(e){db.exec('ROLLBACK');throw e}
+  }
+  function download(req,fid,member){
+    const {id}=session(req)
+    if(!id)return
+    return get(`SELECT a.bytes FROM attachments a WHERE a.id=? AND (
+      EXISTS (SELECT 1 FROM messages m JOIN channels c ON c.id=m.channel
+        JOIN members s ON s.space=c.space LEFT JOIN channel_access x ON x.channel=c.id
+        WHERE m.id=a.channel_msg AND s.account=? AND (x.channel IS NULL OR s.role!='member' OR (x.mode='password' AND c.id=?)))
+      OR EXISTS (SELECT 1 FROM private_messages p JOIN links l ON l.pair=p.pair
+        WHERE p.id=a.private_msg AND l.accepted=1 AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pair=l.pair) AND ? IN (l.sender,l.recipient)))`,fid,id,member?.account===id?member.channel??null:null,id)?.bytes
+  }
+  async function api(req,res,data){
+    const {op}=data
+    const {key,id}=session(req)
+    const setCookie=(value,age)=>res.setHeader('Set-Cookie',cookieName(req)+'='+value+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+age+(secure?'; Secure':''))
+    if(op==='logout'){
+      finishCall(calls.get(id))
+      sessions.delete(key)
+      setCookie('',0)
+      return {me:null,spaces:[]}
+    }
+    if(op==='register'||op==='login'){
+      const login=field(data.login,24).toLowerCase()
+      check(/^[a-z0-9_-]{3,24}$/.test(login),'账号需为 3 至 24 位字母、数字、下划线或短横线')
+      check(typeof data.pass==='string'&&data.pass.length>=8&&data.pass.length<=128,'密码需为 8 至 128 个字符')
+      const row=get('SELECT * FROM accounts WHERE login=?',login)
+      const salt=row?.salt||token()
+      const secret=await derive(data.pass,salt,64)
+      let uid=row?.id
+      if(op==='register'){
+        check(!get('SELECT id FROM accounts WHERE login=?',login),'该账号已注册',409)
+        uid=token()
+        run('INSERT INTO accounts VALUES(?,?,?,?,?,?)',uid,login,salt,secret,field(data.nick,24),0)
+      }else check(row&&timingSafeEqual(row.secret,secret),'账号或密码错误',401)
+      const value=token()
+      sessions.delete(key)
+      for(const [k,v] of sessions)if(v.until<=Date.now())sessions.delete(k)
+      sessions.set(hash(value),{id:uid,seen:Date.now(),until:Date.now()+86400000})
+      setCookie(value,86400)
+      return info(uid)
+    }
+    if(op==='state'&&!id)return {me:null,spaces:[]}
+    check(id,'请重新登录',401)
+    sessions.get(key).seen=Date.now()
+    if(op==='audit'){
+      const sid=field(data.space,24)
+      check(allowed(sid,id,op),'无权查看操作日志',403)
+      return {events:all('SELECT actor,action,detail,created FROM space_events WHERE space=? ORDER BY id DESC LIMIT 100',sid)}
+    }
+    if(op==='roster'){
+      const sid=field(data.space,24),rank=role(sid,id)
+      check(data.viewer===id&&rank,'无法查看频道',403)
+      return {role:rank,...community(sid,rank,id),people:people(sid)}
+    }
+    if(op==='friends'||op==='call'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      if(op==='call')return callAction(id,data)
+      return friends(id,data)
+    }
+    const {space}=data
+    if(op==='profile'){
+      check(Number.isInteger(data.color)&&data.color>=0&&data.color<6)
+      if(data.photo!==undefined&&data.photo!==null){
+        check(typeof data.photo==='string'&&data.photo.length<=16000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(data.photo),'头像格式不正确或图片过大')
+      }
+      run('UPDATE accounts SET nick=?,color=? WHERE id=?',field(data.nick,24),data.color,id)
+      if(data.photo===null)run('DELETE FROM avatars WHERE account=?',id)
+      else if(data.photo)run('INSERT OR REPLACE INTO avatars VALUES(?,?)',id,data.photo)
+    }else if(op==='create'){
+      const sid=token()
+      const label=field(data.label,32)
+      db.exec('BEGIN')
+      try{
+        run('INSERT INTO spaces VALUES(?,?,?)',sid,label,token())
+        run('INSERT INTO members VALUES(?,?,?)',sid,id,'owner')
+        audit(sid,id,'创建服务器',label)
+        for(const name of ['语音大厅','休息室'])run('INSERT INTO channels VALUES(?,?,?,?)',token(),sid,'常用频道',name)
+        db.exec('COMMIT')
+      }catch(e){db.exec('ROLLBACK');throw e}
+      return {...info(id),selected:sid}
+    }else if(op==='accept'){
+      const row=get('SELECT id FROM spaces WHERE invite=?',field(data.invite,24))
+      check(row,'邀请无效或已更新',404)
+      if(run('INSERT OR IGNORE INTO members VALUES(?,?,?)',row.id,id,'member').changes){
+        run(`INSERT OR REPLACE INTO channel_reads SELECT c.id,?,max(t.id) FROM channels c
+          JOIN messages t ON t.channel=c.id WHERE c.space=? GROUP BY c.id`,id,row.id)
+        audit(row.id,id,'加入服务器')
+      }
+      return {...info(id),selected:row.id}
+    }else if(op==='kick'||op==='depart'){
+      const sid=field(space,24)
+      const target=op==='depart'?id:field(data.target,24)
+      const rank=role(sid,id),other=role(sid,target)
+      check(other&&other!=='owner','服主不能退出或被移除',403)
+      check(op==='depart'||(target!==id&&(rank==='owner'||rank==='admin'&&other==='member')),'权限不足',403)
+      run('DELETE FROM channel_reads WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
+      run('DELETE FROM channel_mutes WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
+      run('DELETE FROM members WHERE space=? AND account=?',sid,target)
+      audit(sid,id,op==='kick'?'移出成员':'退出服务器','@'+profile(target).login)
+      disconnect(sid,target)
+    }else if(op!=='state'){
+      const sid=field(space,24)
+      const rank=role(sid,id)
+      check(allowed(sid,id,op),'没有该操作的权限',403)
+      const channelName=key=>get('SELECT label FROM channels WHERE space=? AND id=?',sid,key)?.label
+      if(op==='capacity'){
+        const key=field(data.channel,24),limit=data.capacity
+        check(channelName(key),'频道不存在',404)
+        check(Number.isInteger(limit)&&limit>=1&&limit<=6,'请选择 1 至 6 人')
+        check(live.count(key)<=limit,'频道当前人数超过所选上限',409)
+        run('INSERT OR REPLACE INTO channel_limits VALUES(?,?)',key,limit)
+        audit(sid,id,'修改人数上限',channelName(key)+' · '+limit+' 人')
+      }else if(op==='announcement'){
+        check(typeof data.body==='string'&&data.body.length<=500,'公告最多 500 个字符')
+        if(data.body.trim())run('INSERT OR REPLACE INTO announcements VALUES(?,?,?,?)',sid,data.body.trim(),profile(id).nick,Date.now())
+        else run('DELETE FROM announcements WHERE space=?',sid)
+        audit(sid,id,data.body.trim()?'发布公告':'撤下公告')
+      }else if(op==='badge'||op==='deleteBadge'){
+        updateBadgeGroup(sid,data,id)
+      }else if(op==='rename'){
+        const key=field(data.channel,24),label=field(data.label,32)
+        const channel=get('SELECT category,label FROM channels WHERE id=? AND space=?',key,sid)
+        check(channel,'频道不存在',404)
+        check(!get('SELECT id FROM channels WHERE space=? AND category=? AND label=? AND id<>?',sid,channel.category,label,key),'分类中已有同名频道',409)
+        run('UPDATE channels SET label=? WHERE space=? AND id=?',label,sid,key)
+        audit(sid,id,'重命名频道',channel.label+' → '+label)
+      }else if(op==='reorder'||op==='move'){
+        const key=field(data.channel,24)
+        check(get('SELECT space FROM channels WHERE id=?',key)?.space===sid,'频道不存在',404)
+        if(op==='reorder'){
+          reorder(sid,key,data)
+          if(data.anchor)audit(sid,id,'频道排序',channelName(key)+' → '+channelName(data.anchor)+(data.side==='after'?'之后':'之前'))
+          else audit(sid,id,data.step===1?'下移频道':'上移频道',channelName(key))
+        }
+        else{
+          const target=field(data.target,24),other=role(sid,target)
+          check(target!==id&&(other==='member'||rank==='owner'&&other==='admin'),'无法移动该成员',403)
+          const destination=field(data.destination,24)
+          const dest=get('SELECT id,label,category FROM channels WHERE id=? AND space=?',destination,sid)
+          check(dest&&destination!==key,'请选择同一服务器中的其他频道')
+          check(!policy(destination),'只能移入全员开放的频道',403)
+          live.move(key,target,field(data.peer,24),{...dest,capacity:capacity(destination)})
+          audit(sid,id,'移动成员','@'+profile(target).login+' · '+channelName(key)+' → '+dest.label)
+        }
+      }else if(op==='access'||op==='silence'){
+        const key=field(data.channel,24)
+        check(get('SELECT space FROM channels WHERE id=?',key)?.space===sid,'频道不存在',404)
+        if(op==='access'){
+          check(['open','admins','password'].includes(data.mode))
+          let salt=null,secret=null
+          if(data.mode==='password'){
+            check(typeof data.password==='string'&&data.password.trim().length>=6&&data.password.length<=128,'频道密码需为 6 至 128 位')
+            salt=token()
+            secret=await derive(data.password,salt,64)
+            check(session(req).id===id&&['owner','admin'].includes(role(sid,id)),'权限已变更',403)
+          }
+          if(data.mode==='open')run('DELETE FROM channel_access WHERE channel=?',key)
+          else{
+            run('INSERT OR REPLACE INTO channel_access VALUES(?,?,?,?)',key,data.mode,salt,secret)
+            moderate(key,account=>role(sid,account)==='member')
+          }
+          audit(sid,id,'调整频道权限',channelName(key)+' · '+({open:'全员',admins:'仅管理',password:'密码进入'})[data.mode])
+        }else{
+          const target=field(data.target,24),other=role(sid,target)
+          check(typeof data.silenced==='boolean')
+          check(target!==id&&(other==='member'||rank==='owner'&&other==='admin'),'无法管理该成员',403)
+          run(data.silenced?'INSERT OR IGNORE INTO channel_mutes VALUES(?,?)':'DELETE FROM channel_mutes WHERE channel=? AND account=?',key,target)
+          moderate(key,account=>account===target,data.silenced)
+          audit(sid,id,data.silenced?'禁言':'解除禁言','@'+profile(target).login+' · '+channelName(key))
+        }
+      }else if(op==='channel'){
+        const category=field(data.category,20),label=field(data.label,32)
+        check(!get('SELECT id FROM channels WHERE space=? AND category=? AND label=?',sid,category,label),'该分类中已存在同名频道',409)
+        run('INSERT INTO channels VALUES(?,?,?,?)',token(),sid,category,label)
+        audit(sid,id,'新建频道',category+' / '+label)
+      }else if(op==='rotate'){
+        check(rank==='owner','仅服主可重置邀请',403)
+        run('UPDATE spaces SET invite=? WHERE id=?',token(),sid)
+        audit(sid,id,'重置邀请')
+      }else if(op==='role'){
+        check(rank==='owner','仅服主可以调整权限',403)
+        const target=field(data.target,24)
+        check(['admin','member'].includes(data.role)&&['admin','member'].includes(role(sid,target)))
+        run('UPDATE members SET role=? WHERE space=? AND account=?',data.role,sid,target)
+        audit(sid,id,data.role==='admin'?'设为管理员':'设为成员','@'+profile(target).login)
+        for(const {id:key} of all('SELECT id FROM channels WHERE space=?',sid)){
+          if(data.role==='member'&&policy(key))moderate(key,account=>account===target)
+          if(data.role==='admin'&&silenced(key,target)){
+            run('DELETE FROM channel_mutes WHERE channel=? AND account=?',key,target)
+            moderate(key,account=>account===target,false)
+          }
+        }
+      }else check(false)
+    }
+    return info(id)
+  }
+  return {api,channel,record,markRead,change,enterCall,saveFile,download,whoami:req=>session(req).id||null,close:()=>{
+    for(const c of calls.values())clearTimeout(c.timer)
+    db.close()
+  }}
+}
