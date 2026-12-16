@@ -2,6 +2,8 @@ import {DatabaseSync} from 'node:sqlite'
 import {randomBytes,scrypt,timingSafeEqual,createHash} from 'node:crypto'
 import {promisify} from 'node:util'
 
+import {loginGuard} from './login-guard.mjs'
+
 const derive=promisify(scrypt)
 const token=()=>randomBytes(18).toString('base64url')
 const hash=value=>createHash('sha256').update(value).digest('hex')
@@ -28,6 +30,7 @@ export function modify(meta,actor,data){
   return {...meta,edited:true}
 }
 export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},moderate=()=>{},live={}){
+  const verifyLogin=loginGuard()
   const db=new DatabaseSync(file)
   db.exec(`
     PRAGMA foreign_keys=ON;
@@ -507,13 +510,19 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       check(typeof data.pass==='string'&&data.pass.length>=8&&data.pass.length<=128,'密码需为 8 至 128 个字符')
       const row=get('SELECT * FROM accounts WHERE login=?',login)
       const salt=row?.salt||token()
-      const secret=await derive(data.pass,salt,64)
       let uid=row?.id
       if(op==='register'){
+        const secret=await derive(data.pass,salt,64)
         check(!get('SELECT id FROM accounts WHERE login=?',login),'该账号已注册',409)
         uid=token()
         run('INSERT INTO accounts VALUES(?,?,?,?,?,?)',uid,login,salt,secret,field(data.nick,24),0)
-      }else check(row&&timingSafeEqual(row.secret,secret),'账号或密码错误',401)
+      }else{
+        const valid=await verifyLogin(login,async()=>{
+          const secret=await derive(data.pass,salt,64)
+          return row&&timingSafeEqual(row.secret,secret)
+        })
+        check(valid,'账号或密码错误',401)
+      }
       const value=token()
       sessions.delete(key)
       for(const [k,v] of sessions)if(v.until<=Date.now())sessions.delete(k)

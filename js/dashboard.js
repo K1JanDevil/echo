@@ -79,6 +79,7 @@ function dashboard(message=''){
 async function act(data){
   if(waiting)return
   waiting=true
+  const authForm=['login','register'].includes(data.op)?$('#editor'):null
   try{
     await accountAction(data)
     if(data.op==='accept')history.replaceState(null,'',location.pathname)
@@ -88,6 +89,12 @@ async function act(data){
     if(data.op==='rotate')editor('invite')
     if(data.op==='role'||data.op==='kick')editor('people')
   }catch(e){
+    if(authForm&&(!authForm.isConnected||!dlg.open))return
+    if(authForm&&e.retryAfter>0){
+      authForm.stopCountdown?.()
+      authForm.stopCountdown=authCountdown(authForm,e,data.login)
+      return
+    }
     const target=(dlg.open&&$('#editorError'))||$('#notice')
     if(target)target.textContent=e.message
   }finally{waiting=false}
@@ -146,7 +153,8 @@ function editor(op){
   }
   form.onsubmit=e=>{
     e.preventDefault()
-    if(['invite','people'].includes(op))return
+    if(['invite','people'].includes(op)||form.querySelector('.primary')?.disabled)return
+    form.stopCountdown?.()
     const data=Object.fromEntries(new FormData(e.target))
     if(op==='profile'){data.color=Number(data.color);data.photo=photo}
     if(op==='accept')data.invite=data.invite.trim().split('#space=').pop()

@@ -392,6 +392,19 @@ try{
     await run(`editor('${op}');for(const [k,v] of Object.entries(${JSON.stringify(fields)}))$('#editor').elements.namedItem(k).value=v;$('#editor').requestSubmit()`)
     await wait(()=>run('!waiting&&!dlg.open'),'form '+op)
   }
+  await a(`editor('login');{
+    const form=$('#editor')
+    form.elements.login.value='TestUser'
+    authCountdown(form,{retryAfter:2,perLogin:true,message:'请稍后重试'},'testuser')
+  }`)
+  assert.ok(await a("$('#editor .primary').disabled&&$('#editor .primary').textContent.includes('秒后重试')"))
+  await a("$('#editor').elements.login.value='another';$('#editor').elements.login.dispatchEvent(new Event('input'))")
+  assert.ok(await a("!$('#editor .primary').disabled"))
+  await a("$('#editor').elements.login.value='TESTUSER';$('#editor').elements.login.dispatchEvent(new Event('input'))")
+  assert.ok(await a("$('#editor .primary').disabled"))
+  await wait(()=>a("!$('#editor .primary').disabled&&!$('#editorError').textContent"),'login cooldown ends')
+  await a("dlg.close()")
+  console.log('PASS: login cooldown, account switch and automatic recovery')
   for(const [run,nick] of [[a,'Alice'],[b,'Bob']]){
     await submit(run,'register',{login:nick,nick,pass:'test-password',password:'test-only-room-passcode'})
   }

@@ -72,7 +72,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       member.close()
     }
   })
-  const attempts=new Map()
+  const joins=new Map(),authAttempts=new Map()
   function credentials(id){
     if(!turnSecret)return iceServers
     const username=(Math.floor(Date.now()/1000)+turnTtl)+':'+id
@@ -200,10 +200,14 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       const auth=req.url==='/account'&&['login','register'].includes(data.op)
       const now=Date.now()
       if(auth||req.url==='/join'){
+        const attempts=auth?authAttempts:joins
         const address=req.socket.remoteAddress
         for(const [key,limit] of attempts)if(limit.until<=now)attempts.delete(key)
         const limit=attempts.get(address)??{count:0,until:now+60000}
-        if(limit.count>=20||attempts.size>=4096&&!attempts.has(address))return end(429)
+        if(limit.count>=20||attempts.size>=4096&&!attempts.has(address)){
+          res.setHeader('Retry-After',Math.ceil((limit.until-now)/1000))
+          return end(429,'请求过于频繁，请稍后重试')
+        }
         limit.count++
         attempts.set(address,limit)
         if((auth||(data.channel===undefined&&data.call===undefined))&&password&&(typeof data.password!=='string'||!timingSafeEqual(digest,hash(data.password))))return end(401,'服务器口令不正确')
@@ -214,7 +218,13 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           if(data.op==='profile'&&state?.me)syncProfile(state.me)
           res.setHeader('Content-Type','application/json')
           return end(200,JSON.stringify(state))
-        }catch(e){return end(e.status||500,e.status?e.message:'暂时无法完成操作')}
+        }catch(e){
+          if(e.retryAfter){
+            res.setHeader('Retry-After',e.retryAfter)
+            res.setHeader('X-Echo-Limit','login')
+          }
+          return end(e.status||500,e.status?e.message:'暂时无法完成操作')
+        }
       }
       if(req.url==='/join'){
         const direct=data.call!==undefined

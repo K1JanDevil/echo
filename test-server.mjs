@@ -3,6 +3,56 @@ import {randomBytes,createHmac} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {loginGuard} from './login-guard.mjs'
+
+test('login cooldown, bounded backoff, concurrent verification and reset',async()=>{
+  let now=0
+  const verify=loginGuard(()=>now)
+  const fail=()=>verify('sample',()=>false)
+  for(let i=0;i<4;i++)assert.equal(await fail(),false)
+  for(const seconds of [30,60,120,240,300,300]){
+    await assert.rejects(fail(),{status:429,retryAfter:seconds})
+    now+=seconds*1000-1
+    await assert.rejects(verify('sample',()=>assert.fail()),{status:429,retryAfter:1})
+    assert.equal(await verify('other',()=>true),true)
+    now++
+  }
+  assert.equal(await verify('sample',()=>true),true)
+  for(let i=0;i<4;i++)assert.equal(await fail(),false)
+  now+=15*60_000
+  assert.equal(await fail(),false)
+  const pending=Promise.withResolvers()
+  const first=verify('sample',()=>pending.promise)
+  await assert.rejects(verify('sample',()=>assert.fail()),{status:429,retryAfter:1})
+  pending.resolve(true)
+  assert.equal(await first,true)
+})
+
+test('login responses and independent room quota on an ephemeral server',async t=>{
+  const server=createServer()
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const request=(body,path='/account')=>fetch('http://127.0.0.1:'+server.address().port+path,{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+  const sample={op:'login',login:'sample',pass:'test-only'}
+  const register={...sample,op:'register',nick:'Sample',pass:'local-test'}
+  assert.equal((await request(register)).status,200)
+  for(const login of ['sample','SAMPLE',' sample','sample ']){
+    assert.equal((await request({...sample,login})).status,401)
+  }
+  const limited=await request(sample)
+  assert.equal(limited.status,429)
+  assert.equal(limited.headers.get('retry-after'),'30')
+  assert.equal(limited.headers.get('x-echo-limit'),'login')
+  assert.equal((await request({...register,op:'login'})).status,429)
+  assert.equal((await request({...register,login:'other'})).status,200)
+  for(let i=0;i<12;i++)assert.equal((await request({op:'login'})).status,400)
+  const addressLimit=await request(sample)
+  assert.equal(addressLimit.status,429)
+  assert.ok(Number(addressLimit.headers.get('retry-after'))>0)
+  assert.equal(addressLimit.headers.get('x-echo-limit'),null)
+  assert.equal((await request({name:'Sample',title:'Test',room:'a'.repeat(24)},'/join')).status,200)
+})
 
 test('private server, room limits and temporary relay credentials',async t=>{
   const password=randomBytes(24).toString('hex')
