@@ -1,4 +1,4 @@
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version='0.1.0')
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version='0.2.1')
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -17,6 +17,8 @@ try {
   $local=Get-Command node.exe -ErrorAction SilentlyContinue
   if($local -and (Get-FileHash $local.Source).Hash -eq $nodeHash){Copy-Item $local.Source build/node.exe -Force}
   Get-VerifiedAsset build/node.exe 'https://nodejs.org/dist/v24.22.3/win-x64/node.exe' $nodeHash
+  & .\build\node.exe release.mjs prepare $Version
+  if($LASTEXITCODE){throw 'Check release signing key'}
   & .\build.ps1 -Packaged
   $scripts=[regex]::Matches((Get-Content ../index.html -Raw -Encoding UTF8),'src="/js/([a-z-]+\.js)"')
   if(!$scripts.Count){throw 'No UI scripts found'}
@@ -26,5 +28,7 @@ try {
   $file="Echo-Setup-$Version-x64.exe"
   $hash=(Get-FileHash "dist/$file").Hash
   "$hash  $file" | Set-Content "dist/$file.sha256" -Encoding ascii
+  & .\build\node.exe release.mjs sign $Version
+  if($LASTEXITCODE){throw 'Manifest signing failed'}
   Get-Item "dist/$file" | Select-Object FullName,Length
 } finally {Pop-Location}

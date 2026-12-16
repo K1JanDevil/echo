@@ -40,7 +40,7 @@ class Floating : Form {
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
 }
 
-class Echo : Form {
+partial class Echo : Form {
   [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint key);
   [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h,int id);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -97,6 +97,9 @@ class Echo : Form {
     menu.Items.Add(micItem);menu.Items.Add(deafItem);
     menu.Items.Add("停止共享",null,(o,e)=>Command("stop"));
     menu.Items.Add(floating);menu.Items.Add(keys);menu.Items.Add(startup);
+#if PACKAGED
+    if(!test)MaintenanceMenu(menu);
+#endif
     menu.Items.Add(new ToolStripSeparator());
     menu.Items.Add("退出 Echo",null,(o,e)=>{quitting=true;Close();});
     floating.Click+=(o,e)=>ToggleOverlay();
@@ -274,6 +277,9 @@ class Echo : Form {
       await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(Root,"desktop","bridge.js")));
       ready=true;tray.Visible=!test;Bind();
       core.Navigate(origin);
+#if PACKAGED
+      if(!test)StartUpdates();
+#endif
       if(test)await Smoke();
       else if(Array.IndexOf(Environment.GetCommandLineArgs(),"--tray")>=0)ToTray();
     }catch(Exception e){
@@ -291,6 +297,14 @@ class Echo : Form {
     throw new Exception("Timeout: "+expr);
   }
   async Task Smoke(){
+#if PACKAGED
+    var feed=Environment.GetEnvironmentVariable("ECHO_TEST_FEED");
+    if(!String.IsNullOrEmpty(feed)){
+      var newer=await Task.Run(()=>RunMaintenance("update",feed,null));
+      if(newer!="")throw new Exception("Unexpected update for current build");
+      Log("PASS: native updater, signed current release");
+    }
+#endif
     await Wait("!!document.querySelector('.lobby') && window.echoDesktop?.keys==='MDOV'");
     await web.CoreWebView2.ExecuteScriptAsync("showSettings();document.querySelector('.binding').value='D';document.querySelector('#preferences').requestSubmit()");
     await Wait("document.querySelector('#prefStatus').textContent.includes('重复')");
@@ -353,6 +367,12 @@ class Echo : Form {
       Application.SetCompatibleTextRenderingDefault(false);
       Directory.CreateDirectory(Data);
       Application.Run(new Echo(test));
+#if PACKAGED
+      if(!test&&importFile!=null)FinishImport();
+#endif
     }
+#if PACKAGED
+    if(!test)LaunchNext();
+#endif
   }
 }

@@ -37,6 +37,11 @@ Source: "build\app\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\node-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "host.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "maintenance.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "migrate.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "updates.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "release.pub"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "build\version.txt"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "bridge.js"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "..\server.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\directory.mjs"; DestDir: "{app}"; Flags: ignoreversion
@@ -57,11 +62,17 @@ Name: "{userdesktop}\Echo"; Filename: "{app}\Echo.exe"; WorkingDir: "{app}"; Tas
 
 [Run]
 Filename: "{app}\Echo.exe"; Description: "{cm:LaunchProgram,Echo}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Echo.exe"; Flags: nowait skipifnotsilent; Check: IsAppUpdate
 
 [Code]
 const
   EdgeKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+function IsAppUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:ECHOUPDATE|0}') = '1';
+end;
 
 function InitializeSetup(): Boolean;
 var

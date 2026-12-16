@@ -136,17 +136,32 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ## Windows 安装版
 
-运行 `desktop\dist\Echo-Setup-0.1.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
+运行 `desktop\dist\Echo-Setup-0.2.1-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
 
 安装版首次启动使用独立空库，开发版账号不会自动出现。数据库位于 `%LOCALAPPDATA%\EchoSpeaking\Installed\echo.sqlite`，浏览器资料及设置也在 Installed 目录中。安装包不含开发数据库和个人设置。两个版本都使用本机端口 8792，启动另一个版本前请从托盘退出当前 Echo。
 
-更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
+### 导入与恢复
+
+安装版托盘菜单 →「导入数据或恢复备份…」，选择可信的开发版 `echo.sqlite` 或备份文件。退出语音后再执行，建议先停止对源库的写入。导入会替换当前安装版数据库，不会合并两边的数据。确认后客户端关闭本地服务，使用 SQLite 快照检查完整性、外键和表结构，再备份目标库并替换文件。原始源库不会被改写。重启后使用源库账号登录。账号、好友、频道、私信、消息、附件及阅读进度随数据库迁移。不会导入浏览器资料、设备偏好、快捷键或登录会话。
+
+可通过托盘「打开数据目录」找到 `Backups`。恢复时使用同一导入入口选择相应的备份。备份含账号和聊天资料，请仅保存在可信位置，定期检查磁盘可用空间。备份不会自动删除。
+
+### 自动更新
+
+0.1.0 需要先手动安装新版。右键安装版托盘图标 →「自动更新设置…」，选择本地 `desktop\dist` 或输入 HTTPS 更新目录。留空关闭自动检查。尚未设置公共更新地址。客户端启动时和每 6 小时检查一次，也可以选择「检查更新」。正在语音时跳过检查。发现新版后询问，确认后下载并校验，通过后退出、运行安装包并重新打开。若下载时进入语音则取消本轮安装，退出通话后可手动重试。
+
+发布者使用 `desktop\package.ps1 -Version 0.2.1` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
+
+手动更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
 
 开发者可在仓库根目录运行以下 PowerShell 命令。首次构建会下载并校验 Inno Setup、中文翻译、WebView2 SDK、Node.js 授权文本及缺少的运行时。生成物位于 desktop/dist，编译缓存位于 desktop/build。
 
 ```powershell
-.\desktop\package.ps1 -Version 0.1.0
-.\desktop\test-installer.ps1 -Version 0.1.0
+node --test desktop/test-maintenance.mjs
+.\desktop\package.ps1 -Version 0.2.1
+.\desktop\test-installer.ps1 -Version 0.2.1
+# 若本地保留了 0.2.0 安装包及其校验文件，还可测试跨版本升级
+.\desktop\test-installer.ps1 -FromVersion 0.2.0 -Version 0.2.1
 ```
 
 安装测试会在临时目录执行两次安装、运行桌面自检、使用独立测试库验证账号保留，然后卸载。测试会临时创建当前用户的快捷方式与卸载记录。检测到已有安装或同名快捷方式时会中止。

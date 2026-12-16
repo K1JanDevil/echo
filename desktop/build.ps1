@@ -17,6 +17,6 @@ $forms="$out\Microsoft.Web.WebView2.WinForms.dll"
 Copy-Item "$sdk\lib\net462\Microsoft.Web.WebView2.Core.dll","$sdk\lib\net462\Microsoft.Web.WebView2.WinForms.dll","$sdk\runtimes\win-x64\native\WebView2Loader.dll","$sdk\LICENSE.txt","$sdk\NOTICE.txt" -Destination $out
 if(!$Packaged){(Get-Command node.exe).Source | Set-Content "$out\node-path.txt" -Encoding utf8}
 & .\icon.ps1
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" $defines /nologo /codepage:65001 /target:winexe /win32icon:build\Echo.ico /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/r:$core" "/r:$forms" "/out:$out\Echo.exe" Echo.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" $defines /nologo /codepage:65001 /target:winexe /win32icon:build\Echo.ico /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/r:$core" "/r:$forms" "/out:$out\Echo.exe" Echo.cs Maintenance.cs
 if($LASTEXITCODE){throw 'Compilation failed'}
 

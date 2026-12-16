@@ -7,4 +7,5 @@
 *.sqlite-*
 desktop/build/
 desktop/dist/
+desktop/signing/
 desktop/Echo/
