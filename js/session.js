@@ -308,6 +308,20 @@ function receive(s,event){
     }
     await applyVoiceRate(s,p)
   })
+  if(type==='attachmentRemoved'){
+    s.changes++
+    const area=dlg.open&&$('#messages')
+    for(const rows of [s.log,area?.pinRows,area?.visibleRows]){
+      const message=rows?.find(row=>row.mid===event.mid)
+      if(message)Object.assign(message,{file:null,fileRemoved:true})
+    }
+    if(area){
+      area.dispatchEvent(new CustomEvent('fileRemoved',{detail:event.fileId}))
+      area.refreshSearch(event.mid)
+      messages()
+    }
+    return
+  }
   if(type==='changed'){
     const area=dlg.open&&$('#messages')
     const m=s.log.find(m=>m.mid===event.mid)
@@ -323,7 +337,11 @@ function receive(s,event){
         if(event.removed||m||pin)render()
       }
     }
-    if(patch.removed)Object.assign(patch,{text:'',file:null,reply:null,reactions:null,pinned:false,mentions:[]})
+    if(patch.removed){
+      const file=m?.file||pin?.file||area?.visibleRows?.find(row=>row.mid===event.mid)?.file
+      if(file&&area)area.dispatchEvent(new CustomEvent('fileRemoved',{detail:file.id}))
+      Object.assign(patch,{text:'',file:null,reply:null,reactions:null,pinned:false,mentions:[]})
+    }
     if(m)Object.assign(m,patch)
     if(pin)Object.assign(pin,patch)
     if(area){

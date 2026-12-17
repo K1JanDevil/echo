@@ -237,6 +237,13 @@ async function loadThread(text,reply){
     }
     area.hasMore=more
     const edited=area.threadVersion!==undefined&&version!==area.threadVersion
+    if(edited){
+      const oldFiles=new Map(area.items.filter(message=>message.file).map(message=>[message.mid,message.file.id]))
+      for(const message of messages){
+        const removed=oldFiles.get(message.mid)
+        if(removed&&!message.file)area.dispatchEvent(new CustomEvent('fileRemoved',{detail:removed}))
+      }
+    }
     area.threadVersion=version
     area.snapshot=snapshot
     const bottom=!area.dataset.last||text||area.scrollHeight-area.scrollTop-area.clientHeight<35

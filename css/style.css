@@ -227,7 +227,24 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 .fileGlyph{font-size:22px;color:var(--accent-ink)}
 .photoViewer{width:min(820px,94vw);padding:16px}
 .photoViewer b{overflow-wrap:anywhere}
-.photoViewer img{display:block;max-width:100%;max-height:60dvh;margin:auto;border-radius:10px}
+.photoStage{overflow:auto;max-height:59dvh;background:var(--surface-2);border-radius:10px;margin-top:10px}
+.photoViewer img{display:block;max-width:100%;max-height:59dvh;margin:auto;object-fit:contain}
+.photoStage.photoNative img{max-width:none;max-height:none;margin:0}
+.photoViewer .photoStatus{margin:8px 0}
+.photoTools,.storagePaging{flex-wrap:wrap;gap:6px}
+.photoTools button,.photoTools a{white-space:nowrap}
+.storagePanel{width:min(540px,94vw)}
+.storageFilters{display:flex;gap:10px;flex-wrap:wrap}
+.storageFilters label{flex:1 1 140px;min-width:0}
+.storageFilters select{width:100%}
+.storageFiles{overflow:auto;max-height:40dvh;margin:8px 0}
+.storageFile{display:flex;align-items:center;gap:10px;padding:8px 4px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.storageFile input{flex:none;width:auto}
+.storageFile small{display:block;color:var(--sub)}
+.storageConfirm{padding:8px;border:1px solid var(--line);border-radius:10px;margin-top:8px}
+.storageConfirm p{margin:0 0 8px}
+.storageConfirm .danger{background:var(--danger-soft);color:var(--danger-ink)}
+.storageStatus:empty{display:none}
 .saveFile{display:block;text-align:center;color:var(--accent-ink);padding:8px;font-weight:500}
 #panel form.line input{min-width:0}
 #panel form.line>button:not(.primary){color:var(--accent-ink);font-weight:600}

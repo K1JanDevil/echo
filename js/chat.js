@@ -1,6 +1,8 @@
 // Attachments, message tools and the composer
 function sizeLabel(n){
-  return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.ceil(n/1024))+' KB'
+  if(n>=1073741824)return (n/1073741824).toFixed(2)+' GB'
+  if(n>=1048576)return (n/1048576).toFixed(1)+' MB'
+  return n<1024?n+' B':(n/1024).toFixed(1)+' KB'
 }
 function attachmentCard(file){
   if(!file)return ''
@@ -12,43 +14,135 @@ function attachmentCard(file){
 async function openFile(btn){
   const {id,name,mime}=btn.dataset
   const area=btn.closest('#messages,#thread')
+  if(mime.startsWith('image/'))return openPhotoGallery(area,id)
   const label=btn.querySelector('small'),old=label.textContent
   btn.disabled=true
   label.textContent='正在读取…'
   let url
   try{
-    const res=await post('/download',{id,key:current?.key},{signal:AbortSignal.timeout(30000)})
-    if(!res.ok)throw Error()
-    const blob=new Blob([await res.arrayBuffer()],{type:mime})
+    const blob=await readAttachment(id,mime,current?.key,AbortSignal.timeout(30000))
     if(!dlg.open||!area?.isConnected||!area.visibleRows?.some(m=>m.file?.id===id)){label.textContent=old;return}
     url=URL.createObjectURL(blob)
     const link=document.createElement('a')
-    link.href=url;link.download=name;link.textContent='保存到本机';link.className='saveFile'
-    if(mime.startsWith('image/')){
-      const viewer=document.createElement('dialog')
-      viewer.className='photoViewer'
-      viewer.setAttribute('aria-label',name||'图片查看')
-      viewer.innerHTML='<div class="line"><b></b><button class="push" type="button">关闭</button></div><img><p class="muted"></p>'
-      viewer.querySelector('b').textContent=name
-      viewer.querySelector('button').onclick=()=>viewer.close()
-      const img=viewer.querySelector('img')
-      img.onerror=()=>{img.hidden=true;viewer.querySelector('p').textContent='无法显示图片，仍可保存文件。'}
-      img.src=url;img.alt=name
-      viewer.append(link)
-      showChildDialog(viewer,()=>URL.revokeObjectURL(url))
-    }else{
-      link.click()
-      setTimeout(()=>URL.revokeObjectURL(url),30000)
-    }
+    link.href=url;link.download=name
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),30000)
     label.textContent=old
   }catch{
     if(url)URL.revokeObjectURL(url)
     label.textContent='附件已过期、无权查看或网络异常'
   }finally{btn.disabled=false}
 }
+async function readAttachment(id,mime,key,signal){
+  const response=await post('/download',{id,key},{signal})
+  if(!response.ok)throw Error('附件不可用，请检查权限或网络。')
+  return new Blob([await response.arrayBuffer()],{type:mime})
+}
+
+function openPhotoGallery(area,id){
+  const images=area.visibleRows.map(message=>message.file).filter(file=>file?.mime.startsWith('image/'))
+  let index=images.findIndex(file=>file.id===id)
+  if(index<0)return
+  const key=current?.key
+  const viewer=document.createElement('dialog')
+  viewer.className='photoViewer'
+  viewer.setAttribute('aria-label','图片预览')
+  viewer.innerHTML=`<div class="line"><b class="photoName"></b><button type="button" class="push photoClose">关闭</button></div>
+    <div class="photoStage"><img hidden draggable="false"></div>
+    <p class="photoStatus muted" role="status"></p>
+    <div class="line photoTools">
+      <button type="button" class="photoPrev" aria-label="上一张图片">‹ 上一张</button>
+      <small class="photoCount"></small>
+      <button type="button" class="photoNext" aria-label="下一张图片">下一张 ›</button>
+      <button type="button" class="photoZoom push" aria-pressed="false" disabled>原始大小</button>
+      <a class="saveFile" hidden>保存到本机</a>
+    </div>`
+  const el=selector=>viewer.querySelector(selector)
+  const stage=el('.photoStage'),img=el('img'),status=el('.photoStatus')
+  const prev=el('.photoPrev'),next=el('.photoNext'),zoom=el('.photoZoom'),save=el('.saveFile')
+  let controller,url
+
+  function clearImage(){
+    controller?.abort()
+    img.onload=img.onerror=null
+    img.hidden=true
+    img.removeAttribute('src')
+    if(url)URL.revokeObjectURL(url)
+    url=null
+    save.hidden=true
+    save.removeAttribute('href')
+    zoom.disabled=true
+    stage.classList.remove('photoNative')
+    zoom.textContent='原始大小'
+    zoom.setAttribute('aria-pressed','false')
+  }
+  async function show(indexToShow){
+    if(indexToShow<0||indexToShow>=images.length)return
+    index=indexToShow
+    clearImage()
+    const file=images[index]
+    const request=controller=new AbortController()
+    const active=()=>viewer.open&&dlg.open&&area.isConnected&&controller===request
+    el('.photoName').textContent=file.filename
+    el('.photoCount').textContent=(index+1)+' / '+images.length
+    prev.disabled=index===0
+    next.disabled=index===images.length-1
+    status.textContent='正在读取图片…'
+    try{
+      const blob=await readAttachment(file.id,file.mime,key,AbortSignal.any([request.signal,AbortSignal.timeout(30000)]))
+      if(!active())return
+      url=URL.createObjectURL(blob)
+      save.href=url
+      save.download=file.filename
+      save.hidden=false
+      img.onload=()=>{
+        if(!active())return
+        img.hidden=false
+        zoom.disabled=false
+        status.textContent=img.naturalWidth+' × '+img.naturalHeight+' · '+sizeLabel(file.size)
+      }
+      img.onerror=()=>{
+        if(active())status.textContent='无法显示此图片，可以保存到本机查看。'
+      }
+      img.alt=file.filename
+      img.src=url
+    }catch(error){
+      if(active())status.textContent=error.name==='TimeoutError'?'读取图片超时。':error.message
+    }
+  }
+  el('.photoClose').onclick=()=>viewer.close()
+  prev.onclick=()=>show(index-1)
+  next.onclick=()=>show(index+1)
+  zoom.onclick=()=>{
+    const native=stage.classList.toggle('photoNative')
+    zoom.textContent=native?'适应窗口':'原始大小'
+    zoom.setAttribute('aria-pressed',String(native))
+    if(!native)stage.scrollTo(0,0)
+    else stage.focus()
+  }
+  stage.tabIndex=0
+  stage.setAttribute('aria-label','图片区域')
+  viewer.addEventListener('keydown',event=>{
+    if(stage.classList.contains('photoNative')&&event.target===stage)return
+    if(!['ArrowLeft','ArrowRight'].includes(event.key))return
+    event.preventDefault()
+    show(index+(event.key==='ArrowLeft'?-1:1))
+  })
+  const remove=event=>{
+    if(images[index].id!==event.detail)return
+    clearImage()
+    status.textContent='此图片的附件已被移除。'
+  }
+  area.addEventListener('fileRemoved',remove)
+  showChildDialog(viewer,()=>{
+    clearImage()
+    area.removeEventListener('fileRemoved',remove)
+  })
+  show(index)
+}
 function showChildDialog(box,cleanup){
   const close=()=>box.close()
-  dlg.addEventListener('close',close)
+  if(dlg.open)dlg.addEventListener('close',close)
   box.onclose=()=>{
     dlg.removeEventListener('close',close)
     box.remove()
@@ -292,7 +386,8 @@ function messageTools(area,form,tools,target,room){
         const votes=Object.values(m.reactions||{})
         const badges=[...new Set(votes)].map(v=>'<span class="vote">'+esc(v)+' '+votes.filter(x=>x===v).length+'</span>').join('')
         const tags=(m.pinned?'<small class="msgTag">置顶</small>':'')+(mentionsMe(m)?'<small class="msgTag">@我</small>':'')
-        body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachmentCard(m.file)+badges
+        const attachment=m.fileRemoved?'<div class="muted attachmentRemoved">附件已移除</div>':attachmentCard(m.file)
+        body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
       }
       return '<div class="'+(target?'bubble'+(m.sender===actor?' own':''):'chatRow')+'">'+name+body+time+'</div>'
     }).join('')||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))

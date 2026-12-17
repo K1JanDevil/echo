@@ -140,7 +140,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ## Windows 安装版
 
-运行 `desktop\dist\Echo-Setup-0.5.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
+运行 `desktop\dist\Echo-Setup-0.6.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
 
 安装版首次启动使用独立空库，开发版账号不会自动出现。数据库位于 `%LOCALAPPDATA%\EchoSpeaking\Installed\echo.sqlite`，浏览器资料及设置也在 Installed 目录中。安装包不含开发数据库和个人设置。两个版本都使用本机端口 8792，启动另一个版本前请从托盘退出当前 Echo。
 
@@ -154,7 +154,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 0.1.0 需要先手动安装新版。右键安装版托盘图标 →「自动更新设置…」，选择本地 `desktop\dist` 或输入 HTTPS 更新目录。留空关闭自动检查。尚未设置公共更新地址。客户端启动时和每 6 小时检查一次，也可以选择「检查更新」。正在语音时跳过检查。发现新版后询问，确认后下载并校验，通过后退出、运行安装包并重新打开。若下载时进入语音则取消本轮安装，退出通话后可手动重试。
 
-发布者使用 `desktop\package.ps1 -Version 0.5.0` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
+发布者使用 `desktop\package.ps1 -Version 0.6.0` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
 
 手动更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
 
@@ -162,10 +162,10 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ```powershell
 node --test desktop/test-maintenance.mjs
-.\desktop\package.ps1 -Version 0.5.0
-.\desktop\test-installer.ps1 -Version 0.5.0
-# 若本地保留了 0.4.0 安装包及其校验文件，还可测试跨版本升级
-.\desktop\test-installer.ps1 -FromVersion 0.4.0 -Version 0.5.0
+.\desktop\package.ps1 -Version 0.6.0
+.\desktop\test-installer.ps1 -Version 0.6.0
+# 若本地保留了 0.5.0 安装包及其校验文件，还可测试跨版本升级
+.\desktop\test-installer.ps1 -FromVersion 0.5.0 -Version 0.6.0
 ```
 
 安装测试会在临时目录执行两次安装、运行桌面自检、使用独立测试库验证账号保留，然后卸载。测试会临时创建当前用户的快捷方式与卸载记录。检测到已有安装或同名快捷方式时会中止。
@@ -197,6 +197,9 @@ node --test desktop/test-maintenance.mjs
 - 临时房间、固定频道和好友私聊都可点击「＋ 附件」选取文件，也可在输入框粘贴剪贴板图片。每条消息限一个非空文件，最大 5 MB，文件名最多 120 个字符。点击「×」取消附件。可同时输入说明，点击「表情」在光标处插入表情，点击「发送」确认上传。
 - 接收方点击图片卡片可以预览和保存原图，点击其他文件卡片会下载文件。支持 PNG、JPEG、GIF、WebP、PDF、TXT、MD、CSV、DOCX、XLSX、PPTX、ZIP、MP3、WAV、MP4、WebM。文件以原始内容发送，可能保留照片中的位置等信息。附件没有病毒扫描，请只打开可信来源的文件。
 - 固定频道附件跟随消息保存，下载需要相应的频道访问权限。私聊附件仅限双方访问，解除好友关系后从当前数据库清除。备份及已下载副本不受影响。
+- 在首页或通话侧栏打开「存储空间」，查看附件数量和文件总大小。服主和管理员可以查看当前服务器并按频道筛选。所有账号都可以管理自己发送的私信附件。
+- 选择当前页中的附件，点击「移除所选」后确认。附件会从数据库移除，原消息保留并标记「附件已移除」。原有置顶仍然有效。释放的空间可供 SQLite 后续写入复用，数据库文件不会立即缩小。
+- 点击聊天图片卡片进入预览。可在当前已显示的图片之间切换，查看原始大小、适应窗口或保存原文件。图片在打开时通过会话权限读取。
 - 固定频道和私信均不再按条数自动清理。消息和附件会持续占用磁盘空间，请定期备份并检查剩余空间。
 - 临时房间附件不写入数据库。房间清空后无法下载，所有临时房间共用 64 MB 内存；空间不足时，最早带附件的消息会被整体移除（在线客户端同步消失），其附件随即失效。
 

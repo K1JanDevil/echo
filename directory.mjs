@@ -575,6 +575,60 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       OR EXISTS (SELECT 1 FROM private_messages p JOIN links l ON l.pair=p.pair
         WHERE p.id=a.private_msg AND l.accepted=1 AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pair=l.pair) AND ? IN (l.sender,l.recipient)))`,fid,id,member?.account===id?member.channel??null:null,id)?.bytes
   }
+  function storage(id,{space,channel,before=Number.MAX_SAFE_INTEGER,files}){
+    const shared=space!==undefined
+    let filter,params,from,location
+    if(shared){
+      check(['owner','admin'].includes(role(field(space,24),id)),'仅服主和管理员可管理服务器附件',403)
+      from='FROM attachments a JOIN messages m ON m.id=a.channel_msg JOIN channels c ON c.id=m.channel'
+      filter='c.space=?'
+      params=[space]
+      if(channel!==undefined){
+        filter+=' AND c.id=?'
+        params.push(field(channel,24))
+      }
+      location='c.label'
+    }else{
+      check(channel===undefined)
+      from='FROM attachments a JOIN private_messages m ON m.id=a.private_msg'
+      filter='m.sender=?'
+      params=[id]
+      location="'私信'"
+    }
+    if(files!==undefined){
+      check(Array.isArray(files)&&files.length>0&&files.length<=25)
+      const unique=[...new Set(files.map(file=>field(file,24)))]
+      const removed=[]
+      db.exec('BEGIN IMMEDIATE')
+      try{
+        for(const file of unique){
+          const context=shared?'m.channel':'m.pair'
+          const row=get(`SELECT a.id,m.id AS mid,${context} AS context ${from} WHERE ${filter} AND a.id=?`,...params,file)
+          check(row,'所选附件已移除或不在当前范围，请刷新后重试',404)
+          run('DELETE FROM attachments WHERE id=?',row.id)
+          const table=shared?'messages':'private_messages'
+          run(`UPDATE ${table} SET extras=json_set(COALESCE(extras,'{}'),'$.fileRemoved',1) WHERE id=?`,row.mid)
+          removed.push(row)
+        }
+        db.exec('COMMIT')
+      }catch(error){
+        db.exec('ROLLBACK')
+        throw error
+      }
+      for(const row of removed){
+        if(shared)live.attachmentRemoved?.(row.context,row.mid,row.id)
+        else threadVersions.set(row.context,token())
+      }
+      return {removed:removed.length}
+    }
+    check(Number.isSafeInteger(before)&&before>0,'无效的分页位置')
+    const totals=get(`SELECT count(*) AS count,coalesce(sum(length(a.bytes)),0) AS bytes ${from} WHERE ${filter}`,...params)
+    const attachments=all(`SELECT a.id,m.id AS mid,a.filename,length(a.bytes) AS size,${location} AS location
+      ${from} WHERE ${filter} AND m.id<? ORDER BY m.id DESC LIMIT 26`,...params,before)
+    const hasMore=attachments.length>25
+    if(hasMore)attachments.pop()
+    return {...totals,attachments,hasMore}
+  }
   async function api(req,res,data){
     const {op}=data
     const {key,id}=session(req)
@@ -663,6 +717,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       if(mode==='default')run('DELETE FROM channel_notifications WHERE channel=? AND account=?',channel,id)
       else run('INSERT OR REPLACE INTO channel_notifications VALUES(?,?,?)',channel,id,mode)
       return {mode}
+    }
+    if(op==='storage'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      return storage(id,data)
     }
     if(op==='friends'||op==='call'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)

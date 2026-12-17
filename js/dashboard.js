@@ -61,7 +61,7 @@ function dashboard(message=''){
   main.className='dashboard'
   main.innerHTML=`<div class="desk">
     <div class="line">${avatar(me.nick,me.color,me.photo)}<b>${esc(me.nick)}</b><button class="push" onclick="editor('profile')">资料</button><button onclick="act({op:'logout'})">退出账号</button></div>
-    <div class="line socialBar">${friendsButton()}${securityButton()}<small class="push">@${esc(me.login)}</small></div>
+    <div class="line socialBar">${friendsButton()}${securityButton()}${storageButton()}<small class="push">@${esc(me.login)}</small></div>
     <div id="notice" role="status"></div>
     ${invite?'<button class="primary" onclick="editor(\'accept\')">查看服务器邀请</button>':''}
     <div class="line"><h3>我的服务器</h3><button class="push" onclick="editor('accept')">加入</button><button class="primary" onclick="editor('create')">新建</button></div>
