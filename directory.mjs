@@ -281,7 +281,12 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           return {messages:messageContext('private_msg',pair,data.mid)}
         }else check(action==='thread')
         const reading=action==='thread'
-        return {...history('private_msg',pair,reading?data.before:undefined,false,reading?data.query:undefined),
+        const firstUnread=get(`SELECT min(id) AS firstUnread FROM private_messages WHERE pair=? AND sender=?
+          AND unread=1 AND json_extract(extras,'$.removed') IS NOT 1`,pair,target).firstUnread
+        const page=reading&&data.unread===true?unreadPage('private_msg',pair,firstUnread):
+          reading&&data.after!==undefined?forwardPage('private_msg',pair,data.after):
+          history('private_msg',pair,reading?data.before:undefined,false,reading?data.query:undefined)
+        return {...page,firstUnread,
           version:threadVersions.get(pair)||''}
       }
     }
@@ -456,7 +461,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       history:messages,hasMore,pinCount:pinCount(key),counts:unreadCounts(me.login,key,through,id),account:id,space:row.space}
   }
   function unreadCounts(login,key,through,id){
-    return get(`SELECT count(*) AS unread,
+    return get(`SELECT count(*) AS unread,min(id) AS firstUnread,
       count(CASE WHEN EXISTS (SELECT 1 FROM json_each(extras,'$.mentions') WHERE value=?) THEN 1 END) AS mentions
       FROM messages WHERE channel=? AND id>? AND json_extract(extras,'$.author') IS NOT ?
       AND json_extract(extras,'$.removed') IS NOT 1`,login,key,through,id)
@@ -535,6 +540,25 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       .map(({fid,filename,mime,size,extras,...m})=>({...m,mid:m.id,author:m.sender,...JSON.parse(extras),
         ...(fid?{file:{id:fid,filename,mime,size}}:{})}))
   }
+  function forwardPage(column,key,after){
+    check(Number.isSafeInteger(after)&&after>=0,'无效的分页位置')
+    const channel=column==='channel_msg',limit=channel?50:100
+    const scope=channel?'m.channel':'m.pair'
+    const messages=messageRows(column,[scope+'=?','m.id>?'],[key,after],limit+1,{newer:true})
+    const hasNewer=messages.length>limit
+    if(hasNewer)messages.pop()
+    return {messages,hasNewer}
+  }
+  function unreadPage(column,key,firstUnread){
+    const latest=history(column,key)
+    if(!firstUnread||latest.messages[0]?.mid<=firstUnread)return {...latest,firstUnread,hasNewer:false}
+    const scope=column==='channel_msg'?'m.channel':'m.pair'
+    const earlier=messageRows(column,[scope+'=?','m.id<?'],[key,firstUnread],9)
+    const hasMore=earlier.length>8
+    if(hasMore)earlier.shift()
+    const {messages,hasNewer}=forwardPage(column,key,firstUnread-1)
+    return {messages:[...earlier,...messages],firstUnread,hasMore,hasNewer}
+  }
   function messageContext(column,key,mid){
     check(Number.isSafeInteger(mid)&&mid>0,'无效的消息编号')
     const channel=column==='channel_msg'
@@ -547,8 +571,14 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       ...messageRows(column,[...filters,'m.id>?'],[key,mid],20,{newer:true})
     ]
   }
-  function channelPage(key,before,pins,query){
-    return {...history('channel_msg',key,before,pins,query),pinCount:pinCount(key)}
+  function channelPage(key,id,{before,pins,query,after,unread}){
+    let page
+    if(unread===true){
+      const {firstUnread}=unreadCounts(profile(id).login,key,readThrough(key,id),id)
+      page=unreadPage('channel_msg',key,firstUnread)
+    }else if(after!==undefined)page=forwardPage('channel_msg',key,after)
+    else page=history('channel_msg',key,before,pins,query)
+    return {...page,pinCount:pinCount(key)}
   }
   function reference(table,scope,key,reply){
     if(Number.isSafeInteger(reply)&&get(`SELECT id FROM ${table} WHERE ${scope}=? AND id=?`,key,reply))return reply

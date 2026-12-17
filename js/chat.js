@@ -156,11 +156,23 @@ function historyControls(area,tools,target,room){
   const valid=()=>dlg.open&&area.isConnected&&(target?conversation===target:room===current)
   const latest=document.createElement('button')
   latest.type='button'
+  latest.className='jumpLatest'
   latest.textContent='↓ 最新'
   latest.hidden=true
-  latest.onclick=()=>{area.scrollTop=area.scrollHeight}
+  latest.onclick=()=>{
+    area.cancelPage()
+    area.unreadPending=area.unreadFailed=area.jumpOnDraw=false
+    area.unreadWindow=null
+    area.draw()
+    area.scrollTop=area.scrollHeight
+  }
   tools.querySelector('.line').append(latest)
-  const updateJump=()=>{latest.hidden=!!area.pinsOnly||area.scrollHeight-area.scrollTop-area.clientHeight<80}
+  area.hasNewerUnread=()=>!!area.unreadWindow&&(area.unreadWindow.hasNewer||
+    area.unreadWindow.messages.at(-1)?.mid<area.items?.at(-1)?.mid)
+  const updateJump=()=>{
+    latest.hidden=!!area.pinsOnly||!!tools.querySelector('.searchChat').value.trim()||
+      !area.unreadWindow&&!area.unreadFailed&&area.scrollHeight-area.scrollTop-area.clientHeight<80
+  }
   area.addEventListener('scroll',updateJump)
   if(!target)dlg.addEventListener('close',()=>{
     if(room!==current||dlg.open||room.log.length<=50)return
@@ -169,7 +181,7 @@ function historyControls(area,tools,target,room){
   },{once:true})
   area.resetPins=()=>{
     sequence++
-    failed=loading=false
+    failed=loading=area.unreadPending=false
     area.pinRows=room.log.filter(m=>m.pinned)
     area.morePins=area.pinRows.length<room.pinCount
     if(area.pinsOnly&&area.morePins){
@@ -178,47 +190,85 @@ function historyControls(area,tools,target,room){
     }
   }
   area.pageHeader=()=>{
-    const more=area.pinsOnly?area.morePins:target?area.hasMore:room.hasMore
+    const more=area.pinsOnly?area.morePins:area.unreadWindow?area.unreadWindow.hasMore:target?area.hasMore:room.hasMore
     queueMicrotask(updateJump)
+    if(!area.pinsOnly&&area.unreadPending)return '<p class="muted" role="status">正在定位未读消息…</p>'
+    if(!area.pinsOnly&&area.unreadFailed)return '<button class="loadHistory" data-unread-retry type="button">未读定位失败，点击重试</button>'
     if(!more)return ''
     const label=loading?'正在加载…':failed?'加载失败，点击重试':area.pinsOnly?'加载更早的置顶消息':'加载更早的消息'
     return '<button class="loadHistory" type="button" '+(loading?'disabled':'')+'>'+label+'</button>'
   }
-  async function load(){
-    if(loading||!valid())return
+  async function requestPage(fields,isCurrent){
+    if(target)return socialRequest({action:'thread',target,...fields})
+    for(let attempt=0;attempt<3;attempt++){
+      const changes=room.changes
+      const res=await post('/history',{key:room.key,...fields},{signal:AbortSignal.timeout(12000)})
+      if(!res.ok)throw Error()
+      const page=await res.json()
+      if(!isCurrent()||changes===room.changes)return page
+    }
+    throw Error()
+  }
+  function showUnread(page){
+    area.unreadBoundary=page.firstUnread
+    area.jumpOnDraw=!!page.firstUnread
+    if(page.hasNewer)area.unreadWindow=page
+    area.draw()
+    if(!page.firstUnread)area.scrollTop=area.scrollHeight
+  }
+  area.startUnread=async()=>{
+    if(!valid()||area.unreadPending)return
+    if(!target&&!area.unreadFailed&&room.firstUnread>room.through&&
+      room.log.some(message=>message.mid===room.firstUnread&&!message.removed)){
+      showUnread({firstUnread:room.firstUnread})
+      return
+    }
+    const ticket=++sequence
+    const active=()=>ticket===sequence&&valid()
+    area.unreadPending=true
+    area.unreadFailed=false
+    area.draw()
+    try{
+      const page=await requestPage({unread:true},active)
+      if(!active())return
+      area.unreadPending=false
+      showUnread(page)
+    }catch{
+      if(!active())return
+      area.unreadPending=false
+      area.unreadFailed=true
+      area.draw()
+    }
+  }
+  async function load(newer=false){
+    if(loading||area.unreadPending||!valid())return
     const pinned=!!area.pinsOnly,ticket=++sequence
-    const rows=pinned?area.pinRows:area.items
+    const window=pinned?null:area.unreadWindow
+    const rows=pinned?area.pinRows:window?window.messages:area.items
     const before=rows[0]?.mid
-    const active=()=>ticket===sequence&&valid()&&pinned===!!area.pinsOnly
+    const active=()=>ticket===sequence&&valid()&&pinned===!!area.pinsOnly&&(pinned||window===area.unreadWindow)
     loading=true
     failed=false
     area.draw()
     try{
-      let page
-      if(target){
-        page=await socialRequest({action:'thread',target,before})
-        if(!active())return
-        if(page.version!==area.threadVersion||before!==area.items[0]?.mid){
-          await loadThread()
-          return
-        }
-      }else{
-        // A change can race the HTTP response. Never overwrite a live edit with an older snapshot.
-        for(let attempt=0;attempt<3;attempt++){
-          const changes=room.changes
-          const res=await post('/history',{key:room.key,before,pins:pinned},{signal:AbortSignal.timeout(12000)})
-          if(!res.ok)throw Error()
-          page=await res.json()
-          if(!active())return
-          if(changes===room.changes)break
-          if(attempt===2)throw Error()
-        }
-      }
+      const page=await requestPage(newer?{after:rows.at(-1)?.mid}:{before,pins:pinned},active)
       if(!active())return
+      if(target&&!window&&(page.version!==area.threadVersion||before!==area.items[0]?.mid)){
+        await loadThread()
+        return
+      }
       const height=area.scrollHeight,top=area.scrollTop
       if(pinned){
         area.pinRows.unshift(...page.messages)
         area.morePins=page.hasMore
+      }else if(window){
+        if(newer){
+          window.messages.push(...page.messages)
+          window.hasNewer=page.hasNewer
+        }else{
+          window.messages.unshift(...page.messages)
+          window.hasMore=page.hasMore
+        }
       }else if(target){
         area.items.unshift(...page.messages)
         area.hasMore=page.hasMore
@@ -228,7 +278,7 @@ function historyControls(area,tools,target,room){
       }
       loading=false
       area.draw()
-      area.scrollTop=before?top+area.scrollHeight-height:area.scrollHeight
+      area.scrollTop=newer?top:before?top+area.scrollHeight-height:area.scrollHeight
     }catch{
       if(active())failed=true
     }finally{
@@ -238,8 +288,35 @@ function historyControls(area,tools,target,room){
       }
     }
   }
-  area.loadOlder=load
-  area.cancelPage=()=>{sequence++;loading=failed=false}
+  area.loadOlder=()=>load()
+  area.loadNewer=()=>load(true)
+  area.cancelPage=()=>{sequence++;loading=failed=area.unreadPending=false}
+  area.refreshUnreadWindow=async()=>{
+    const window=area.unreadWindow,version=area.threadVersion
+    if(!target||!window||loading||window.refreshing||window.version===version||version===undefined)return
+    const ticket=sequence
+    const active=()=>ticket===sequence&&valid()&&area.unreadWindow===window&&area.threadVersion===version
+    let after=window.messages[0].mid-1
+    const last=window.messages.at(-1).mid,messages=[]
+    window.refreshing=true
+    try{
+      while(after<last){
+        const page=await requestPage({after},active)
+        if(!active()||page.version!==version||!page.messages.length)return
+        messages.push(...page.messages.filter(message=>message.mid<=last))
+        after=page.messages.at(-1).mid
+      }
+      window.messages=messages
+      window.version=version
+      if(!area.pinsOnly&&!tools.querySelector('.searchChat').value.trim())area.draw()
+    }catch{/* A later refresh retries the visible historical page. */}
+    finally{window.refreshing=false}
+  }
+  area.unreadFooter=()=>{
+    if(!area.hasNewerUnread())return ''
+    const label=loading?'正在加载…':failed?'加载失败，点击重试':'加载更新的消息'
+    return `<button type="button" class="loadHistory loadNewer" ${loading?'disabled':''}>${label}</button>`
+  }
 }
 const messageDay=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric'})
 const messageClock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -262,7 +339,7 @@ function messageSummary(message){
   return (message.name?message.name+' · ':'')+text.slice(0,70)
 }
 
-function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=false,highlight}){
+function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=false,highlight,unreadBoundary}){
   let previousDay
   return rows.map(message=>{
     const {mid,created}=message
@@ -284,7 +361,9 @@ function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=fal
     }
     if(mid&&contextLinks)body+=`<button type="button" class="contextLink" data-context="${esc(mid)}">查看上下文</button>`
     const meta=target?'':`<div class="chatMeta"><b>${esc(message.name)}</b>${time}</div>`
-    return separator+`<div class="${className}${focus}" data-message-id="${esc(mid??'')}"${focus?' tabindex="-1"':''}>${meta}${body}${target?time:''}</div>`
+    const unread=unreadBoundary&&mid===unreadBoundary&&!message.removed
+      ?'<div class="unreadDivider"><span>以下为未读消息</span></div>':''
+    return separator+unread+`<div class="${className}${focus}" data-message-id="${esc(mid??'')}"${focus?' tabindex="-1"':''}>${meta}${body}${target?time:''}</div>`
   }).join('')
 }
 
@@ -422,7 +501,8 @@ function messageTools(area,form,tools,target,room){
   preview.hidden=true
   preview.innerHTML='<small></small><button type="button" aria-label="取消回复">×</button>'
   form.before(preview)
-  const lookup=id=>area.items?.find(m=>m.mid===id)||area.pinRows?.find(m=>m.mid===id)||results.find(m=>m.mid===id)
+  const lookup=id=>area.unreadWindow?.messages.find(m=>m.mid===id)||area.items?.find(m=>m.mid===id)||
+    area.pinRows?.find(m=>m.mid===id)||results.find(m=>m.mid===id)
   function reply(id){
     form.replyId=id
     preview.hidden=!id
@@ -488,7 +568,8 @@ function messageTools(area,form,tools,target,room){
       pins.textContent=area.pinsOnly?'返回全部':'置顶 '+count
       pins.setAttribute('aria-pressed',String(!!area.pinsOnly))
     }
-    const rows=isSearching()?results:(area.pinsOnly?area.pinRows:items).filter(m=>
+    const timeline=!area.pinsOnly&&!query
+    const rows=isSearching()?results:(area.pinsOnly?area.pinRows:area.unreadWindow?.messages||items).filter(m=>
       !query||(!m.removed&&[m.name,m.text,m.body,m.file?.filename].join(' ').toLowerCase().includes(query)))
     area.visibleRows=rows
     let header
@@ -496,12 +577,27 @@ function messageTools(area,form,tools,target,room){
       const label=searching?'正在搜索…':searchError?'搜索失败，点击重试':moreResults?'加载更早的搜索结果':''
       header=label?'<button class="loadHistory" data-search type="button" '+(searching?'disabled':'')+'>'+label+'</button>':''
     }else header=area.pageHeader?.()||''
-    const content=renderChatRows(rows,{target,actor,lookup,actions:target||!room.silenced,contextLinks:!!query||area.pinsOnly})
-    area.innerHTML=header+(content||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
+    let unreadBoundary=timeline?area.unreadBoundary:null
+    if(unreadBoundary&&rows.some(message=>message.mid===unreadBoundary&&message.removed)){
+      unreadBoundary=rows.find(message=>message.mid>unreadBoundary&&!message.removed&&message.author!==actor)?.mid
+    }
+    const content=renderChatRows(rows,{target,actor,lookup,actions:target||!room.silenced,contextLinks:!!query||area.pinsOnly,unreadBoundary})
+    const footer=timeline?area.unreadFooter?.()||'':''
+    area.innerHTML=header+(content||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))+footer
+    if(timeline&&area.jumpOnDraw){
+      const marker=area.querySelector('.unreadDivider')
+      if(marker){
+        const offset=marker.getBoundingClientRect().top-area.getBoundingClientRect().top
+        area.scrollTop=Math.max(0,area.scrollTop+offset-4)
+        area.jumpOnDraw=false
+      }
+    }
   }
   area.onclick=e=>{
     const context=e.target.closest('[data-context]')
     if(context)return openMessageContext(area,context,target,room,actor)
+    if(e.target.closest('[data-unread-retry]'))return area.startUnread()
+    if(e.target.closest('.loadNewer'))return area.loadNewer()
     if(e.target.closest('[data-search]'))return findHistory(moreResults)
     if(e.target.closest('.loadHistory'))return area.loadOlder()
     const btn=e.target.closest('.messageMore')
@@ -559,6 +655,11 @@ function messageTools(area,form,tools,target,room){
   }
   return ()=>{
     reply()
+    if(area.unreadWindow){
+      area.cancelPage()
+      area.unreadWindow=null
+      area.draw()
+    }
     if(!search.hidden||area.pinsOnly){
       if(area.pinsOnly)area.cancelPage()
       area.pinsOnly=false

@@ -311,7 +311,7 @@ function receive(s,event){
   if(type==='attachmentRemoved'){
     s.changes++
     const area=dlg.open&&$('#messages')
-    for(const rows of [s.log,area?.pinRows,area?.visibleRows]){
+    for(const rows of [s.log,area?.pinRows,area?.unreadWindow?.messages,area?.visibleRows]){
       const message=rows?.find(row=>row.mid===event.mid)
       if(message)Object.assign(message,{file:null,fileRemoved:true})
     }
@@ -327,6 +327,7 @@ function receive(s,event){
     const area=dlg.open&&$('#messages')
     const m=s.log.find(m=>m.mid===event.mid)
     const pin=area?.pinRows?.find(v=>v.mid===event.mid)
+    const unreadRow=area?.unreadWindow?.messages.find(v=>v.mid===event.mid)
     const {type,pinCount,...patch}=event
     const changedPins=s.channel&&pinCount!==s.pinCount
     if(s.channel){
@@ -339,12 +340,14 @@ function receive(s,event){
       }
     }
     if(patch.removed){
-      const file=m?.file||pin?.file||area?.visibleRows?.find(row=>row.mid===event.mid)?.file
+      const file=m?.file||pin?.file||unreadRow?.file||area?.visibleRows?.find(row=>row.mid===event.mid)?.file
       if(file&&area)area.dispatchEvent(new CustomEvent('fileRemoved',{detail:file.id}))
       Object.assign(patch,{text:'',file:null,reply:null,reactions:null,pinned:false,mentions:[]})
     }
     if(m)Object.assign(m,patch)
     if(pin)Object.assign(pin,patch)
+    if(unreadRow)Object.assign(unreadRow,patch)
+    if(s.firstUnread===event.mid&&patch.removed)s.firstUnread=null
     if(area){
       area.dispatchEvent(new CustomEvent('historyChange',{detail:event.mid}))
       if(changedPins)area.resetPins()
@@ -365,6 +368,7 @@ function receive(s,event){
       else notifyChat('channel')
     }
     if(s.channel&&event.author!==accountState.me?.id&&event.mid>s.through){
+      if(!s.unread)s.firstUnread=event.mid
       s.unread++
       if(mentionsMe(event))s.mentions++
       render()

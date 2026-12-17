@@ -204,6 +204,7 @@ function openConversation(id){
   }
   composer(form,id)
   if(!dlg.open)dlg.showModal()
+  area.startUnread()
   loadThread().catch(socialError)
   input.focus()
 }
@@ -247,20 +248,23 @@ async function loadThread(text,reply){
     area.threadVersion=version
     area.snapshot=snapshot
     const bottom=!area.dataset.last||text||area.scrollHeight-area.scrollTop-area.clientHeight<35
+    const jumping=area.jumpOnDraw
     area.dataset.last=last
     area.draw(messages)
     if(edited){
       area.refreshSearch()
       area.dispatchEvent(new CustomEvent('historyChange'))
     }
-    if(bottom&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
+    if(bottom&&!jumping&&!area.unreadWindow&&!area.unreadPending&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
   }
+  area.refreshUnreadWindow()
   $('#socialError').textContent=''
-  if(last&&area.dataset.read!==String(last)&&readingChat(area)){
-    await socialRequest({action:'read',target,through:last})
-    area.dataset.read=String(last)
+  const viewedLast=area.unreadWindow?.messages.at(-1)?.mid||last
+  if(viewedLast&&Number(area.dataset.read||0)<viewedLast&&readingChat(area)){
+    const {firstUnread}=await socialRequest({action:'read',target,through:viewedLast})
+    area.dataset.read=String(viewedLast)
     const contact=contacts.find(c=>c.id===target)
-    if(contact){contact.unread=0;updateBadge()}
+    if(contact&&!firstUnread){contact.unread=0;updateBadge()}
   }
 }
 async function refreshFriends(force=false){

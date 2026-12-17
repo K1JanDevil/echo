@@ -93,6 +93,7 @@ async function refreshRoster(){
       current.through=here.through
       current.unread=here.unread
       current.mentions=here.mentions
+      current.firstUnread=here.firstUnread
       if(changed)render()
     }
     for(const channel of channels){

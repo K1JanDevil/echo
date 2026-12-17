@@ -191,21 +191,23 @@ function updateUnread(s){
 }
 async function readChannel(s){
   if(!s.channel||s.reading||Date.now()<s.retryRead)return
-  const through=s.log.at(-1)?.mid
-  if(!through||through<=s.through||!readingChat($('#messages')))return
+  const area=$('#messages')
+  const through=(area?.unreadWindow?.messages||s.log).at(-1)?.mid
+  if(!through||through<=s.through||!readingChat(area))return
   s.reading=true
   try{
     const res=await post('/read',{key:s.key,through},{signal:AbortSignal.timeout(6000)})
     if(!res.ok)throw Error()
     if(s!==current)return
     s.through=Math.max(s.through,through)
+    if(s.firstUnread<=s.through)s.firstUnread=null
     if(updateUnread(s))render()
     refreshRoster()
   }catch{s.retryRead=Date.now()+3000}
   finally{s.reading=false}
 }
 function readingChat(area){
-  return !!area&&!area.pinsOnly&&dlg.open&&!document.hidden&&document.hasFocus()&&
+  return !!area&&!area.pinsOnly&&!area.unreadPending&&!area.unreadFailed&&!area.hasNewerUnread?.()&&dlg.open&&!document.hidden&&document.hasFocus()&&
     document.querySelectorAll('dialog[open]').length===1&&!$('.searchChat')?.value.trim()&&
     area.scrollHeight-area.scrollTop-area.clientHeight<40
 }
@@ -236,8 +238,9 @@ function updateCallBar(s){
 function messages(){
   const area=$('#messages')
   const bottom=!area.items||area.scrollHeight-area.scrollTop-area.clientHeight<40
+  const jumping=area.jumpOnDraw
   area.draw(current.log)
-  if(bottom&&!area.pinsOnly&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
+  if(bottom&&!jumping&&!area.pinsOnly&&!area.unreadWindow&&!area.unreadPending&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
 }
 function updateChatLock(s){
   const area=$('#messages')
@@ -256,5 +259,6 @@ function chat(){
   composer($('#panel form'))
   dlg.showModal()
   updateChatLock(current)
+  if(current.channel&&current.unread>0)$('#messages').startUnread()
   if(!current.silenced)$('#panel input').focus()
 }

@@ -310,7 +310,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         if(data.pins!==undefined&&typeof data.pins!=='boolean')return end(400)
         try{
           const page=data.around===undefined
-            ?accounts.channelPage(member.channel,data.before,data.pins,data.query)
+            ?accounts.channelPage(member.channel,member.account,data)
             :{messages:accounts.messageContext('channel_msg',member.channel,data.around)}
           res.setHeader('Content-Type','application/json')
           return end(200,JSON.stringify(page))
