@@ -116,7 +116,7 @@ function editor(op){
   if(op==='create')content=field('label','服务器名称','',32)
   if(op==='channel')content=field('category','分类','常用频道',20)+field('label','频道名称','',32)
   if(op==='accept')content=field('invite','服务器邀请链接或邀请码',invitation(),512)+'<small>加入后，服务器成员可以看到你的账号和昵称。</small>'
-  if(op==='invite')content=`<p>持有链接的账号可以加入服务器，进入有权限访问的频道后可查看最近 50 条消息。</p>
+  if(op==='invite')content=`<p>持有链接的账号可以加入服务器，进入有权限访问的频道后可查看该频道的全部历史消息和附件。</p>
     <input id="share" readonly value="${esc(location.origin+location.pathname+'#space='+space.invite)}">
     <button type="button" onclick="copySpace(this)">复制链接</button>
     ${space.role==='owner'?'<button type="button" onclick="rotateInvite()">重置邀请</button>':''}

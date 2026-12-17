@@ -192,7 +192,7 @@ function openConversation(id){
   revision++
   dlg.querySelector('h3').textContent='与 '+(p.alias||p.nick)+' 私聊'
   $('#panel').innerHTML=`<div class="line"><button onclick="openFriends()">‹ 好友</button><small>@${esc(p.login)}</small><button class="push" onclick="contactOptions('${id}')">设置</button><button onclick="changeLink('remove','${p.id}')">移除</button></div>
-    <div class="line"><small>服务器保存最近 100 条消息</small><span class="push">${dialControl(p.id,'语音呼叫')}</span></div><div id="thread" role="log"></div><div id="socialError" role="status"></div>
+    <div class="line"><small>私信记录</small><span class="push">${dialControl(p.id,'语音呼叫')}</span></div><div id="thread" role="log"></div><div id="socialError" role="status"></div>
     <form id="writeDm" class="line"><input maxlength="500" required placeholder="发送私信" aria-label="发送私信"><button class="primary">发送</button></form>`
   const form=$('#writeDm'),input=$('#writeDm input')
   const area=$('#thread')
@@ -211,13 +211,32 @@ async function loadThread(text,reply){
   const area=$('#thread'),target=conversation
   if(!area||!target||!dlg.open)return
   const request=area.request=(area.request||0)+1
-  const {messages}=await socialRequest({action:text?'send':'thread',target,text,reply})
+  const {messages,hasMore,version}=await socialRequest({action:text?'send':'thread',target,text,reply})
   if(!area.isConnected||!dlg.open||target!==conversation)return
   const last=messages.at(-1)?.id||0
   if(last<Number(area.dataset.last||0)||request<area.applied&&last===Number(area.dataset.last))return
   area.applied=request
   const snapshot=JSON.stringify(messages)
-  if(snapshot!==area.snapshot){
+  if(snapshot!==area.snapshot||version!==area.threadVersion){
+    const first=area.items?.[0]?.mid
+    const continuous=area.items?.length&&messages.some(m=>m.mid===area.items.at(-1).mid)
+    let more=hasMore
+    if(continuous&&hasMore&&first<messages[0].mid){
+      if(version===area.threadVersion){
+        messages.unshift(...area.items.filter(m=>m.mid<messages[0].mid))
+        more=area.hasMore
+      }else{
+        // An edit or withdrawal can affect an older page already on screen.
+        while(more&&messages[0].mid>first){
+          const older=await socialRequest({action:'thread',target,before:messages[0].mid})
+          if(!area.isConnected||!dlg.open||request!==area.applied||older.version!==version)return
+          messages.unshift(...older.messages)
+          more=older.hasMore
+        }
+      }
+    }
+    area.hasMore=more
+    area.threadVersion=version
     area.snapshot=snapshot
     const bottom=!area.dataset.last||text||area.scrollHeight-area.scrollTop-area.clientHeight<35
     area.dataset.last=last

@@ -88,9 +88,12 @@ async function refreshRoster(){
       return
     }
     const here=channels.find(c=>c.id===current?.channel)
-    if(here&&here.through>current.through){
+    if(here&&here.through>=current.through){
+      const changed=current.unread!==here.unread||current.mentions!==here.mentions
       current.through=here.through
-      if(updateUnread(current))render()
+      current.unread=here.unread
+      current.mentions=here.mentions
+      if(changed)render()
     }
     if(channels.some(c=>c.id!==current?.channel&&c.mentions>(space.channels.find(old=>old.id===c.id)?.mentions??0)))notifyChat('channel',null,true)
     const channelsChanged=JSON.stringify(space.channels)!==JSON.stringify(channels)

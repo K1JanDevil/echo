@@ -110,6 +110,8 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(!all(`PRAGMA table_info(${table})`).some(c=>c.name==='extras'))db.exec(`ALTER TABLE ${table} ADD COLUMN extras TEXT`)
   }
   db.exec('CREATE INDEX IF NOT EXISTS channel_history ON messages(channel,id)')
+  db.exec("CREATE INDEX IF NOT EXISTS channel_pins ON messages(channel,id) WHERE json_extract(extras,'$.pinned')=1")
+  const threadVersions=new Map()
   if(!get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_reads'")){
     db.exec(`BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS channel_reads(
@@ -258,6 +260,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       }else if(action==='remove'||action==='cancel'){
         check(link&&!!link.accepted===(action==='remove'),'关系已变更，请刷新',409)
         run('DELETE FROM links WHERE pair=?',pair)
+        threadVersions.delete(pair)
         const c=calls.get(id)
         if(c&&(c.from===target||c.to===target))finishCall(c)
       }else{
@@ -266,11 +269,12 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           recordPrivate(pair,id,field(data.text,500),data.reply)
         }else if(action==='change'){
           change('private_msg',pair,id,data)
+          threadVersions.set(pair,token())
         }else if(action==='read'){
           check(Number.isSafeInteger(data.through))
           run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
         }else check(action==='thread')
-        return {messages:history('private_msg',pair)}
+        return {...history('private_msg',pair,action==='thread'?data.before:undefined),version:threadVersions.get(pair)||''}
       }
     }
     const contacts=all('SELECT * FROM links WHERE (sender=? OR recipient=?) AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pair=links.pair)',id,id).map(link=>{
@@ -384,10 +388,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       if(manager||c.access==='open'){
         c.listeners=live.list(c.id,manager,byAccount)
         c.through=readThrough(c.id,viewer)
-        Object.assign(c,get(`SELECT count(*) AS unread,
-          count(CASE WHEN EXISTS (SELECT 1 FROM json_each(extras,'$.mentions') WHERE value=?) THEN 1 END) AS mentions
-          FROM messages WHERE channel=? AND id>? AND json_extract(extras,'$.author') IS NOT ?
-          AND json_extract(extras,'$.removed') IS NOT 1`,login,c.id,c.through,viewer))
+        Object.assign(c,unreadCounts(login,c.id,c.through,viewer))
       }
     }
     return rows
@@ -440,7 +441,19 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       check(timingSafeEqual(access.secret,secret),'频道密码不正确',401)
     }
     const me=profile(id)
-    return {through:readThrough(key,id),capacity:capacity(key),silenced:silenced(key,id),name:me.nick,color:me.color,photo:me.photo,title:row.label,history:history('channel_msg',key),account:id,space:row.space}
+    const through=readThrough(key,id)
+    const {messages,hasMore}=history('channel_msg',key)
+    return {through,capacity:capacity(key),silenced:silenced(key,id),name:me.nick,color:me.color,photo:me.photo,title:row.label,
+      history:messages,hasMore,pinCount:pinCount(key),counts:unreadCounts(me.login,key,through,id),account:id,space:row.space}
+  }
+  function unreadCounts(login,key,through,id){
+    return get(`SELECT count(*) AS unread,
+      count(CASE WHEN EXISTS (SELECT 1 FROM json_each(extras,'$.mentions') WHERE value=?) THEN 1 END) AS mentions
+      FROM messages WHERE channel=? AND id>? AND json_extract(extras,'$.author') IS NOT ?
+      AND json_extract(extras,'$.removed') IS NOT 1`,login,key,through,id)
+  }
+  function pinCount(key){
+    return get("SELECT count(*) AS n FROM messages WHERE channel=? AND json_extract(extras,'$.pinned')=1",key).n
   }
   function readThrough(key,id){
     return get('SELECT through FROM channel_reads WHERE channel=? AND account=?',key,id)?.through||0
@@ -473,18 +486,28 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       const text=meta.removed?'':data.operation==='edit'?data.text.trim():row.body
       run(`UPDATE ${table} SET body=?,extras=? WHERE id=?`,text,JSON.stringify(meta),row.id)
       if(meta.removed)run(`DELETE FROM attachments WHERE ${column}=?`,row.id)
+      const patch={text,...meta}
+      if(!dm)patch.pinCount=pinCount(key)
       db.exec('COMMIT')
-      return {text,...meta}
+      return patch
     }catch(e){db.exec('ROLLBACK');throw e}
   }
-  function history(column,key){
-    const query=column==='channel_msg'
-      ?'SELECT id,extras,nick AS name,body AS text FROM messages WHERE channel=? ORDER BY id DESC LIMIT 50'
-      :'SELECT id,extras,sender,body,created FROM private_messages WHERE pair=? ORDER BY id DESC LIMIT 100'
-    return all(`SELECT m.*,a.id AS fid,a.filename,a.mime,length(a.bytes) AS size
-      FROM (${query}) m LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,key)
+  function history(column,key,before=Number.MAX_SAFE_INTEGER,pins=false){
+    check(Number.isSafeInteger(before)&&before>0,'无效的分页位置')
+    const channel=column==='channel_msg',limit=channel?50:100
+    const query=channel
+      ?"SELECT id,extras,nick AS name,body AS text FROM messages WHERE channel=? AND id<?"+(pins?" AND json_extract(extras,'$.pinned')=1":"")
+      :'SELECT id,extras,sender,body,created FROM private_messages WHERE pair=? AND id<?'
+    const messages=all(`SELECT m.*,a.id AS fid,a.filename,a.mime,length(a.bytes) AS size
+      FROM (${query} ORDER BY id DESC LIMIT ?) m LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,key,before,limit+1)
       .map(({fid,filename,mime,size,extras,...m})=>({...m,mid:m.id,author:m.sender,...JSON.parse(extras),
         ...(fid?{file:{id:fid,filename,mime,size}}:{})}))
+    const hasMore=messages.length>limit
+    if(hasMore)messages.shift()
+    return {messages,hasMore}
+  }
+  function channelPage(key,before,pins){
+    return {...history('channel_msg',key,before,pins),pinCount:pinCount(key)}
   }
   function reference(table,scope,key,reply){
     if(Number.isSafeInteger(reply)&&get(`SELECT id FROM ${table} WHERE ${scope}=? AND id=?`,key,reply))return reply
@@ -492,13 +515,11 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function recordPrivate(pair,id,text,reply){
     const extras=JSON.stringify({reply:reference('private_messages','pair',pair,reply)})
     const row=run('INSERT INTO private_messages(pair,sender,body,created,extras) VALUES(?,?,?,?,?)',pair,id,text,Date.now(),extras)
-    run('DELETE FROM private_messages WHERE pair=? AND id NOT IN (SELECT id FROM private_messages WHERE pair=? ORDER BY id DESC LIMIT 100)',pair,pair)
     return row.lastInsertRowid
   }
   function record(key,name,text,author,reply){
     const extras={author,mentions:mentions(key,text),reply:reference('messages','channel',key,reply)}
     const row=run('INSERT INTO messages(channel,nick,body,extras) VALUES(?,?,?,?)',key,name,text,JSON.stringify(extras))
-    run('DELETE FROM messages WHERE channel=? AND id NOT IN (SELECT id FROM messages WHERE channel=? ORDER BY id DESC LIMIT 50)',key,key)
     return {mid:row.lastInsertRowid,...extras}
   }
   function saveFile(req,member,data,file,bytes){
@@ -755,7 +776,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     return info(id)
   }
-  return {api,channel,record,markRead,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
+  return {api,channel,channelPage,record,markRead,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
     for(const s of sessions.values())clearTimeout(s.timer)
     for(const c of calls.values())clearTimeout(c.timer)
     db.close()

@@ -275,7 +275,8 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         // Reissue relay credentials at three quarters of their lifetime so they never lapse mid-call
         const renew=turnSecret?setInterval(()=>send({type:'ice',iceServers:credentials(id)}),turnTtl*750):undefined
         res.on('close',close)
-        send({type:'welcome',key,id,title:channel?title:group.title,self:user,through:channel?.through,history:channel?.history,iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
+        send({type:'welcome',key,id,title:channel?title:group.title,self:user,through:channel?.through,history:channel?.history,
+          hasMore:channel?.hasMore,pinCount:channel?.pinCount,counts:channel?.counts,iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
         broadcast({type:'joined',user})
         const {log}=group
         function publish(text,reply,file,saved){
@@ -293,13 +294,22 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         sessions.set(key,member)
         return
       }
-      if(!['/event','/change','/read'].includes(req.url))return end(404)
+      if(!['/event','/change','/read','/history'].includes(req.url))return end(404)
       const member=sessions.get(data.key)
       if(!member)return end(req.url==='/event'&&data.type==='leave'?204:401)
       const {user,peers,broadcast}=member
       const {type,to,signal,text,muted}=data
       if(Date.now()-member.since>=10000){member.since=Date.now();member.count=0}
-      if((req.url==='/change'||type!=='leave')&&++member.count>240)return end(429)
+      if((req.url!=='/event'||type!=='leave')&&++member.count>240)return end(429)
+      if(req.url==='/history'){
+        if(!member.channel||!member.device||member.device!==accounts.device(req))return end(403)
+        if(data.pins!==undefined&&typeof data.pins!=='boolean')return end(400)
+        try{
+          const page=accounts.channelPage(member.channel,data.before,data.pins)
+          res.setHeader('Content-Type','application/json')
+          return end(200,JSON.stringify(page))
+        }catch(e){return end(e.status||500,e.status?e.message:'读取消息失败')}
+      }
       if(req.url==='/read')return end(accounts.markRead(member.channel,member.account,data.through)?204:400)
       if(user.silenced&&(req.url==='/change'||type==='chat'||type==='mute'&&!muted||type==='signal'&&signal?.screen===true))return end(403,'已被频道禁言')
       if(req.url==='/change'){

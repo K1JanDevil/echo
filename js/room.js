@@ -236,7 +236,7 @@ function messages(){
   const area=$('#messages')
   const bottom=!area.items||area.scrollHeight-area.scrollTop-area.clientHeight<40
   area.draw(current.log)
-  if(bottom)area.scrollTop=area.scrollHeight
+  if(bottom&&!area.pinsOnly)area.scrollTop=area.scrollHeight
 }
 function updateChatLock(s){
   const area=$('#messages')
@@ -244,7 +244,7 @@ function updateChatLock(s){
   const form=$('#panel form')
   form.hidden=!!s.silenced
   $('#panel .composer').classList.toggle('readOnly',!!s.silenced)
-  dlg.querySelector('h3').textContent=s.silenced?'频道聊天 · 已被禁言':s.channel?'频道聊天 · 保存最近 50 条':'房间聊天'
+  dlg.querySelector('h3').textContent=s.silenced?'频道聊天 · 已被禁言':s.channel?'频道聊天':'房间聊天'
   messages()
 }
 function chat(){

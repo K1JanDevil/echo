@@ -20,7 +20,7 @@ async function openFile(btn){
     const res=await post('/download',{id,key:current?.key},{signal:AbortSignal.timeout(30000)})
     if(!res.ok)throw Error()
     const blob=new Blob([await res.arrayBuffer()],{type:mime})
-    if(!dlg.open||!area?.isConnected||!area.items.some(m=>m.file?.id===id)){label.textContent=old;return}
+    if(!dlg.open||!area?.isConnected||!(area.pinsOnly?area.pinRows:area.items)?.some(m=>m.file?.id===id)){label.textContent=old;return}
     url=URL.createObjectURL(blob)
     const link=document.createElement('a')
     link.href=url;link.download=name;link.textContent='保存到本机';link.className='saveFile'
@@ -57,6 +57,96 @@ function showChildDialog(box,cleanup){
   document.body.append(box)
   box.showModal()
 }
+function historyControls(area,tools,target,room){
+  let sequence=0,loading=false,failed=false
+  const valid=()=>dlg.open&&area.isConnected&&(target?conversation===target:room===current)
+  const latest=document.createElement('button')
+  latest.type='button'
+  latest.textContent='↓ 最新'
+  latest.hidden=true
+  latest.onclick=()=>{area.scrollTop=area.scrollHeight}
+  tools.querySelector('.line').append(latest)
+  const updateJump=()=>{latest.hidden=!!area.pinsOnly||area.scrollHeight-area.scrollTop-area.clientHeight<80}
+  area.addEventListener('scroll',updateJump)
+  if(!target)dlg.addEventListener('close',()=>{
+    if(room!==current||dlg.open||room.log.length<=50)return
+    room.log.splice(0,room.log.length-50)
+    room.hasMore=true
+  },{once:true})
+  area.resetPins=()=>{
+    sequence++
+    failed=loading=false
+    area.pinRows=room.log.filter(m=>m.pinned)
+    area.morePins=area.pinRows.length<room.pinCount
+    if(area.pinsOnly&&area.morePins){
+      area.pinRows=[]
+      load()
+    }
+  }
+  area.pageHeader=()=>{
+    const more=area.pinsOnly?area.morePins:target?area.hasMore:room.hasMore
+    queueMicrotask(updateJump)
+    if(!more)return ''
+    const label=loading?'正在加载…':failed?'加载失败，点击重试':area.pinsOnly?'加载更早的置顶消息':'加载更早的消息'
+    return '<button class="loadHistory" type="button" '+(loading?'disabled':'')+'>'+label+'</button>'
+  }
+  async function load(){
+    if(loading||!valid())return
+    const pinned=!!area.pinsOnly,ticket=++sequence
+    const rows=pinned?area.pinRows:area.items
+    const before=rows[0]?.mid
+    const active=()=>ticket===sequence&&valid()&&pinned===!!area.pinsOnly
+    loading=true
+    failed=false
+    area.draw()
+    try{
+      let page
+      if(target){
+        page=await socialRequest({action:'thread',target,before})
+        if(!active())return
+        if(page.version!==area.threadVersion||before!==area.items[0]?.mid){
+          await loadThread()
+          return
+        }
+      }else{
+        // A change can race the HTTP response. Never overwrite a live edit with an older snapshot.
+        for(let attempt=0;attempt<3;attempt++){
+          const changes=room.changes
+          const res=await post('/history',{key:room.key,before,pins:pinned},{signal:AbortSignal.timeout(12000)})
+          if(!res.ok)throw Error()
+          page=await res.json()
+          if(!active())return
+          if(changes===room.changes)break
+          if(attempt===2)throw Error()
+        }
+      }
+      if(!active())return
+      const height=area.scrollHeight,top=area.scrollTop
+      if(pinned){
+        area.pinRows.unshift(...page.messages)
+        area.morePins=page.hasMore
+      }else if(target){
+        area.items.unshift(...page.messages)
+        area.hasMore=page.hasMore
+      }else{
+        room.log.unshift(...page.messages)
+        room.hasMore=page.hasMore
+      }
+      loading=false
+      area.draw()
+      area.scrollTop=before?top+area.scrollHeight-height:area.scrollHeight
+    }catch{
+      if(active())failed=true
+    }finally{
+      if(ticket===sequence){
+        loading=false
+        if(active()&&area.querySelector('.loadHistory:disabled'))area.draw()
+      }
+    }
+  }
+  area.loadOlder=load
+  area.cancelPage=()=>{sequence++;loading=failed=false}
+}
 function messageTools(area,form,tools,target,room){
   const actor=target||room.channel?accountState.me?.id:room.id
   const input=form.querySelector('input')
@@ -66,8 +156,8 @@ function messageTools(area,form,tools,target,room){
   preview.hidden=true
   preview.innerHTML='<small></small><button type="button" aria-label="取消回复">×</button>'
   form.before(preview)
-  const summary=m=>!m?'原消息已不在记录中':m.removed?'消息已撤回':(m.name?m.name+' · ':'')+(m.body||m.text||m.file?.filename||'').slice(0,70)
-  const lookup=id=>area.items?.find(m=>m.mid===id)
+  const summary=m=>!m?'原消息未加载或已失效':m.removed?'消息已撤回':(m.name?m.name+' · ':'')+(m.body||m.text||m.file?.filename||'').slice(0,70)
+  const lookup=id=>area.items?.find(m=>m.mid===id)||area.pinRows?.find(m=>m.mid===id)
   function reply(id){
     form.replyId=id
     preview.hidden=!id
@@ -80,15 +170,18 @@ function messageTools(area,form,tools,target,room){
     else search.focus()
   }
   search.oninput=()=>{area.draw();area.scrollTop=0}
+  if(target||room.channel)historyControls(area,tools,target,room)
   let pins
   if(!target&&room.channel){
     const actions=tools.querySelector('.line')
     actions.querySelector('small').insertAdjacentHTML('beforebegin','<button class="mentionPick" type="button">@成员</button><button class="pins" type="button" hidden></button>')
     pins=actions.querySelector('.pins')
     pins.onclick=()=>{
+      if(!area.pinsOnly)area.previousTop=area.scrollTop
       area.pinsOnly=!area.pinsOnly
+      area.resetPins()
       area.draw()
-      area.scrollTop=area.pinsOnly?0:area.scrollHeight
+      area.scrollTop=area.pinsOnly?area.scrollHeight:area.previousTop
     }
     actions.querySelector('.mentionPick').onclick=()=>{
       const box=document.createElement('dialog')
@@ -124,13 +217,14 @@ function messageTools(area,form,tools,target,room){
     reply(form.replyId)
     const query=search.value.trim().toLowerCase()
     if(pins){
-      const count=items.filter(m=>m.pinned).length
+      const count=room.pinCount
       pins.hidden=!count&&!area.pinsOnly
       pins.textContent=area.pinsOnly?'返回全部':'置顶 '+count
       pins.setAttribute('aria-pressed',String(!!area.pinsOnly))
     }
-    const rows=items.filter(m=>!area.pinsOnly||m.pinned).filter(m=>!query||(!m.removed&&[m.name,m.text,m.body,m.file?.filename].join(' ').toLowerCase().includes(query)))
-    area.innerHTML=rows.map(m=>{
+    const rows=(area.pinsOnly?area.pinRows:items).filter(m=>!query||(!m.removed&&[m.name,m.text,m.body,m.file?.filename].join(' ').toLowerCase().includes(query)))
+    const header=area.pageHeader?.()||''
+    area.innerHTML=header+ (rows.map(m=>{
       const name=target?'':'<b>'+esc(m.name)+'</b>　'
       const time=target?'<small>'+new Date(m.created).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</small>':''
       let body='<span class="muted">消息已撤回</span>'
@@ -143,12 +237,13 @@ function messageTools(area,form,tools,target,room){
         body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachmentCard(m.file)+badges
       }
       return '<div class="'+(target?'bubble'+(m.sender===actor?' own':''):'chatRow')+'">'+name+body+time+'</div>'
-    }).join('')||'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'
+    }).join('')||(header&&!query?'':'<p class="muted">'+(query?'已加载的记录中没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
   }
   area.onclick=e=>{
+    if(e.target.closest('.loadHistory'))return area.loadOlder()
     const btn=e.target.closest('.messageMore')
     if(!btn||input.disabled)return
-    const m=area.items.find(v=>String(v.mid)===btn.dataset.mid)
+    const m=(area.pinsOnly?area.pinRows:area.items).find(v=>String(v.mid)===btn.dataset.mid)
     if(!m)return
     const box=document.createElement('dialog')
     box.className='messageMenu'
@@ -202,6 +297,7 @@ function messageTools(area,form,tools,target,room){
   return ()=>{
     reply()
     if(!search.hidden||area.pinsOnly){
+      if(area.pinsOnly)area.cancelPage()
       area.pinsOnly=false
       search.hidden=true
       search.value=''

@@ -198,6 +198,8 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 /* Chat */
 #messages{max-height:40vh;overflow:auto;overflow-wrap:anywhere}
 #messages p{margin:10px 0}
+#messages,#thread{overflow-anchor:none}
+.loadHistory{display:block;flex:none;width:100%;padding:9px 4px;margin-bottom:6px;font-size:13px;color:var(--accent-ink);background:var(--surface-2)}
 .chatRow{padding:10px 0;border-bottom:1px solid var(--line);display:flow-root}
 .chatRow>b{font-weight:600}
 .messageMore{float:right;padding:3px 7px;color:var(--sub);font-size:12px;letter-spacing:1px}

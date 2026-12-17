@@ -191,7 +191,13 @@ function receive(s,event){
       s.color=event.self.color
       s.photo=event.self.photo
       s.log=event.history||[]
-      if(s.channel){s.through=event.through||0;updateUnread(s)}
+      if(s.channel){
+        s.through=event.through||0
+        s.hasMore=event.hasMore
+        s.pinCount=event.pinCount
+        s.changes=0
+        Object.assign(s,event.counts)
+      }
     }else history.replaceState(null,'','#'+s.room)
     try{localStorage.setItem('echo.name',s.name)}catch{}
     document.body.classList.remove('home')
@@ -303,20 +309,42 @@ function receive(s,event){
     await applyVoiceRate(s,p)
   })
   if(type==='changed'){
+    const area=dlg.open&&$('#messages')
     const m=s.log.find(m=>m.mid===event.mid)
-    if(!m)return
-    const {type,...patch}=event
-    Object.assign(m,patch)
-    if(m.removed)Object.assign(m,{text:'',file:null,reply:null,reactions:null,pinned:false,mentions:[]})
-    if(s.channel&&updateUnread(s))render()
-    if(dlg.open&&$('#messages'))messages()
+    const pin=area?.pinRows?.find(v=>v.mid===event.mid)
+    const {type,pinCount,...patch}=event
+    const changedPins=s.channel&&pinCount!==s.pinCount
+    if(s.channel){
+      s.changes++
+      s.pinCount=pinCount
+      if(event.mid>s.through&&event.author!==accountState.me?.id){
+        if(event.removed)s.unread=Math.max(0,s.unread-1)
+        if(m||pin)s.mentions=Math.max(0,s.mentions+Number(mentionsMe(event))-Number(mentionsMe(m||pin)))
+        if(event.removed||m||pin)render()
+      }
+    }
+    if(patch.removed)Object.assign(patch,{text:'',file:null,reply:null,reactions:null,pinned:false,mentions:[]})
+    if(m)Object.assign(m,patch)
+    if(pin)Object.assign(pin,patch)
+    if(area){
+      if(changedPins)area.resetPins()
+      messages()
+    }
     return
   }
   if(type==='chat'){
     s.log.push(event)
-    if(s.log.length>(s.channel?50:200))s.log.shift()
+    if(!s.channel&&s.log.length>200)s.log.shift()
+    if(s.channel&&s.log.length>50&&!(dlg.open&&$('#messages'))){
+      s.log.splice(0,s.log.length-50)
+      s.hasMore=true
+    }
     if(id!==s.id&&!readingChat($('#messages')))notifyChat('channel',null,mentionsMe(event))
-    if(s.channel&&updateUnread(s))render()
+    if(s.channel&&event.author!==accountState.me?.id&&event.mid>s.through){
+      s.unread++
+      if(mentionsMe(event))s.mentions++
+      render()
+    }
     if(dlg.open&&$('#messages'))messages()
     else if(!s.channel&&id!==s.id){s.unread++;render()}
   }
