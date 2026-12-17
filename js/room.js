@@ -236,7 +236,7 @@ function messages(){
   const area=$('#messages')
   const bottom=!area.items||area.scrollHeight-area.scrollTop-area.clientHeight<40
   area.draw(current.log)
-  if(bottom&&!area.pinsOnly)area.scrollTop=area.scrollHeight
+  if(bottom&&!area.pinsOnly&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
 }
 function updateChatLock(s){
   const area=$('#messages')

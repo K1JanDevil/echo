@@ -24,9 +24,19 @@ function playTone(volume,notes){
     wave.start(start);wave.stop(start+.18)
   }
 }
-function notifyChat(kind,sender,mentioned=false){
+const channelNotificationLabels={
+  default:'跟随全局设置',all:'所有新消息',mentions:'仅提及我',muted:'静音'
+}
+function notifyChannel(id,mentioned,background=false,channel=activeSpace()?.channels.find(c=>c.id===id)){
+  const mode=channel?.notification||'default'
+  if(mode==='muted'||(!mentioned&&(mode==='mentions'||background&&mode==='default')))return
+  notifyChat('channel',channel?.label,mentioned,true)
+}
+function notifyChat(kind,sender,mentioned=false,fixed=false){
   if(prefs.quiet||!prefs[kind]||callBox.open)return
-  const text=mentioned?'有人在频道中提到了你':kind==='dm'?(sender?sender+' 发来私信':'收到新的好友私信'):current?.channel?'频道有新消息':'房间有新消息'
+  let text=kind==='dm'?(sender?sender+' 发来私信':'收到新的好友私信'):fixed?'频道有新消息':'房间有新消息'
+  if(mentioned)text='有人在频道中提到了你'
+  if(fixed&&sender)text+=' · '+sender
   const toast=document.getElementById('alertToast')
   toast.textContent=text
   toast.hidden=false
@@ -40,6 +50,56 @@ function notifyChat(kind,sender,mentioned=false){
     window.echoDesktop.notify()
     lastNote=Date.now()
   }
+}
+function channelNotificationButton(channel){
+  const mode=channel.notification||'default'
+  const name=esc(channel.label+'通知设置 · '+channelNotificationLabels[mode])
+  return `<button type="button" class="channelNotify" title="${name}" aria-label="${name}"
+    onclick="editChannelNotification('${channel.id}')">${mode==='muted'?'已静音':'通知'}</button>`
+}
+function editChannelNotification(id){
+  const viewer=accountState.me?.id,space=activeSpace()
+  const channel=space?.channels.find(c=>c.id===id)
+  if(!viewer||!channel)return
+  releaseTalk()
+  const box=document.createElement('dialog')
+  box.setAttribute('aria-label','频道通知')
+  box.innerHTML=`<h3>${esc(channel.label)}</h3><form>
+    <label>消息通知<select name="mode">${Object.entries(channelNotificationLabels)
+      .map(([mode,label])=>`<option value="${mode}">${label}</option>`).join('')}</select></label>
+    <p class="muted">全局关闭频道通知或开启勿扰时，此频道也会静音。未读数仍会更新。</p>
+    <button type="submit" class="primary">保存</button> <button type="button" class="cancel">取消</button>
+    <p role="status"></p></form>`
+  const form=box.querySelector('form'),status=form.querySelector('[role=status]')
+  const save=form.querySelector('.primary')
+  form.elements.mode.value=channel.notification||'default'
+  form.querySelector('.cancel').onclick=()=>box.close()
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    if(save.disabled)return
+    save.disabled=true
+    status.textContent=''
+    try{
+      const response=await post('/account',{op:'channelNotification',viewer,channel:id,mode:form.elements.mode.value},{
+        signal:AbortSignal.timeout(10000)
+      })
+      if(!response.ok)throw Error(await response.text()||'保存失败')
+      const {mode}=await response.json()
+      if(accountState.me?.id!==viewer)return
+      const saved=space.channels.find(c=>c.id===id)
+      if(saved)saved.notification=mode
+      if(space===activeSpace()){
+        rosterRequest++
+        filterChannels()
+      }
+      box.close()
+    }catch(error){status.textContent=error.message}
+    finally{save.disabled=false}
+  }
+  showChildDialog(box)
+  box.addEventListener('close',()=>{
+    document.querySelector(`.channelRow:has([data-channel="${id}"]) .channelNotify`)?.focus({preventScroll:true})
+  },{once:true})
 }
 function showSettings(){
   releaseTalk()

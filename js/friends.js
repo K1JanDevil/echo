@@ -236,12 +236,14 @@ async function loadThread(text,reply){
       }
     }
     area.hasMore=more
+    const edited=area.threadVersion!==undefined&&version!==area.threadVersion
     area.threadVersion=version
     area.snapshot=snapshot
     const bottom=!area.dataset.last||text||area.scrollHeight-area.scrollTop-area.clientHeight<35
     area.dataset.last=last
     area.draw(messages)
-    if(bottom)area.scrollTop=area.scrollHeight
+    if(edited)area.refreshSearch()
+    if(bottom&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
   }
   $('#socialError').textContent=''
   if(last&&area.dataset.read!==String(last)&&readingChat(area)){

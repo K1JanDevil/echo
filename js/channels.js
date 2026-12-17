@@ -95,7 +95,13 @@ async function refreshRoster(){
       current.mentions=here.mentions
       if(changed)render()
     }
-    if(channels.some(c=>c.id!==current?.channel&&c.mentions>(space.channels.find(old=>old.id===c.id)?.mentions??0)))notifyChat('channel',null,true)
+    for(const channel of channels){
+      if(channel.id===current?.channel)continue
+      const previous=space.channels.find(c=>c.id===channel.id)
+      if(!previous||previous.unread===undefined)continue
+      const mentioned=channel.mentions>previous.mentions
+      if(mentioned||channel.unread>previous.unread)notifyChannel(channel.id,mentioned,true,channel)
+    }
     const channelsChanged=JSON.stringify(space.channels)!==JSON.stringify(channels)
     const peopleChanged=JSON.stringify(space.people)!==JSON.stringify(people)
     const infoChanged=JSON.stringify(space.announcement)!==JSON.stringify(announcement)||JSON.stringify(space.badges)!==JSON.stringify(badges)
@@ -120,7 +126,10 @@ async function refreshRoster(){
       tree.innerHTML=channelList(space,current?.channel)
       if(channel){
         const room=tree.querySelector('[data-channel="'+channel+'"]')
-        const button=focused.classList.contains('channelSettings')?room?.nextElementSibling:room
+        const row=room?.closest('.channelRow')
+        let button=room
+        if(focused.classList.contains('channelNotify'))button=row?.querySelector('.channelNotify')
+        else if(focused.classList.contains('channelSettings'))button=row?.querySelector('.channelSettings')
         button?.focus({preventScroll:true})
       }
       if(scroll)$('aside').scrollTop=scroll

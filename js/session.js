@@ -328,6 +328,7 @@ function receive(s,event){
     if(pin)Object.assign(pin,patch)
     if(area){
       if(changedPins)area.resetPins()
+      area.refreshSearch(event.mid)
       messages()
     }
     return
@@ -339,7 +340,10 @@ function receive(s,event){
       s.log.splice(0,s.log.length-50)
       s.hasMore=true
     }
-    if(id!==s.id&&!readingChat($('#messages')))notifyChat('channel',null,mentionsMe(event))
+    if(id!==s.id&&!readingChat($('#messages'))){
+      if(s.channel)notifyChannel(s.channel,mentionsMe(event))
+      else notifyChat('channel')
+    }
     if(s.channel&&event.author!==accountState.me?.id&&event.mid>s.through){
       s.unread++
       if(mentionsMe(event))s.mentions++

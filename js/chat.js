@@ -20,7 +20,7 @@ async function openFile(btn){
     const res=await post('/download',{id,key:current?.key},{signal:AbortSignal.timeout(30000)})
     if(!res.ok)throw Error()
     const blob=new Blob([await res.arrayBuffer()],{type:mime})
-    if(!dlg.open||!area?.isConnected||!(area.pinsOnly?area.pinRows:area.items)?.some(m=>m.file?.id===id)){label.textContent=old;return}
+    if(!dlg.open||!area?.isConnected||!area.visibleRows?.some(m=>m.file?.id===id)){label.textContent=old;return}
     url=URL.createObjectURL(blob)
     const link=document.createElement('a')
     link.href=url;link.download=name;link.textContent='保存到本机';link.className='saveFile'
@@ -151,13 +151,64 @@ function messageTools(area,form,tools,target,room){
   const actor=target||room.channel?accountState.me?.id:room.id
   const input=form.querySelector('input')
   const search=tools.querySelector('.searchChat')
+  const persistent=!!(target||room.channel)
+  let results=[],moreResults=false,searching=false,searchError=false,searchTimer,searchRequest=0
+  let normalScroll=0
+  const queryText=()=>search.value.trim()
+  const isSearching=()=>persistent&&!!queryText()
+  const searchValid=()=>dlg.open&&area.isConnected&&(target?conversation===target:room===current)
+  async function findHistory(older=false){
+    const query=queryText()
+    if(!query||!searchValid())return
+    const request=++searchRequest
+    const before=older?results[0]?.mid:undefined
+    searching=true
+    searchError=false
+    area.draw()
+    try{
+      let page
+      if(target)page=await socialRequest({action:'thread',target,before,query})
+      else{
+        const response=await post('/history',{key:room.key,before,pins:!!area.pinsOnly,query},{
+          signal:AbortSignal.timeout(10000)
+        })
+        if(!response.ok)throw Error('无法搜索消息')
+        page=await response.json()
+      }
+      if(request!==searchRequest||!searchValid())return
+      const height=area.scrollHeight,top=area.scrollTop
+      results=older?[...page.messages,...results]:page.messages
+      moreResults=page.hasMore
+      searching=false
+      area.draw()
+      area.scrollTop=older?Math.max(0,top+area.scrollHeight-height):0
+    }catch{
+      if(request!==searchRequest||!searchValid())return
+      searching=false
+      searchError=true
+      area.draw()
+    }
+  }
+  function changeQuery(){
+    clearTimeout(searchTimer)
+    searchRequest++
+    results=[]
+    moreResults=searchError=false
+    searching=isSearching()
+    if(searching)searchTimer=setTimeout(findHistory,250)
+    area.draw()
+    area.scrollTop=queryText()?0:normalScroll
+  }
+  area.refreshSearch=(mid)=>{
+    if(isSearching()&&(mid===undefined||searching||results.some(row=>row.mid===mid)))changeQuery()
+  }
   const preview=document.createElement('div')
   preview.className='replyDraft line'
   preview.hidden=true
   preview.innerHTML='<small></small><button type="button" aria-label="取消回复">×</button>'
   form.before(preview)
   const summary=m=>!m?'原消息未加载或已失效':m.removed?'消息已撤回':(m.name?m.name+' · ':'')+(m.body||m.text||m.file?.filename||'').slice(0,70)
-  const lookup=id=>area.items?.find(m=>m.mid===id)||area.pinRows?.find(m=>m.mid===id)
+  const lookup=id=>area.items?.find(m=>m.mid===id)||area.pinRows?.find(m=>m.mid===id)||results.find(m=>m.mid===id)
   function reply(id){
     form.replyId=id
     preview.hidden=!id
@@ -166,11 +217,11 @@ function messageTools(area,form,tools,target,room){
   preview.lastChild.onclick=()=>reply()
   tools.querySelector('.findChat').onclick=()=>{
     search.hidden=!search.hidden
-    if(search.hidden){search.value='';area.draw();area.scrollTop=area.scrollHeight}
-    else search.focus()
+    if(search.hidden){search.value='';changeQuery()}
+    else{normalScroll=area.scrollTop;search.focus()}
   }
-  search.oninput=()=>{area.draw();area.scrollTop=0}
-  if(target||room.channel)historyControls(area,tools,target,room)
+  search.oninput=changeQuery
+  if(persistent)historyControls(area,tools,target,room)
   let pins
   if(!target&&room.channel){
     const actions=tools.querySelector('.line')
@@ -180,6 +231,7 @@ function messageTools(area,form,tools,target,room){
       if(!area.pinsOnly)area.previousTop=area.scrollTop
       area.pinsOnly=!area.pinsOnly
       area.resetPins()
+      area.refreshSearch()
       area.draw()
       area.scrollTop=area.pinsOnly?area.scrollHeight:area.previousTop
     }
@@ -222,8 +274,14 @@ function messageTools(area,form,tools,target,room){
       pins.textContent=area.pinsOnly?'返回全部':'置顶 '+count
       pins.setAttribute('aria-pressed',String(!!area.pinsOnly))
     }
-    const rows=(area.pinsOnly?area.pinRows:items).filter(m=>!query||(!m.removed&&[m.name,m.text,m.body,m.file?.filename].join(' ').toLowerCase().includes(query)))
-    const header=area.pageHeader?.()||''
+    const rows=isSearching()?results:(area.pinsOnly?area.pinRows:items).filter(m=>
+      !query||(!m.removed&&[m.name,m.text,m.body,m.file?.filename].join(' ').toLowerCase().includes(query)))
+    area.visibleRows=rows
+    let header
+    if(isSearching()){
+      const label=searching?'正在搜索…':searchError?'搜索失败，点击重试':moreResults?'加载更早的搜索结果':''
+      header=label?'<button class="loadHistory" data-search type="button" '+(searching?'disabled':'')+'>'+label+'</button>':''
+    }else header=area.pageHeader?.()||''
     area.innerHTML=header+ (rows.map(m=>{
       const name=target?'':'<b>'+esc(m.name)+'</b>　'
       const time=target?'<small>'+new Date(m.created).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</small>':''
@@ -237,13 +295,14 @@ function messageTools(area,form,tools,target,room){
         body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachmentCard(m.file)+badges
       }
       return '<div class="'+(target?'bubble'+(m.sender===actor?' own':''):'chatRow')+'">'+name+body+time+'</div>'
-    }).join('')||(header&&!query?'':'<p class="muted">'+(query?'已加载的记录中没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
+    }).join('')||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
   }
   area.onclick=e=>{
+    if(e.target.closest('[data-search]'))return findHistory(moreResults)
     if(e.target.closest('.loadHistory'))return area.loadOlder()
     const btn=e.target.closest('.messageMore')
     if(!btn||input.disabled)return
-    const m=(area.pinsOnly?area.pinRows:area.items).find(v=>String(v.mid)===btn.dataset.mid)
+    const m=area.visibleRows.find(v=>String(v.mid)===btn.dataset.mid)
     if(!m)return
     const box=document.createElement('dialog')
     box.className='messageMenu'
@@ -301,7 +360,7 @@ function messageTools(area,form,tools,target,room){
       area.pinsOnly=false
       search.hidden=true
       search.value=''
-      area.draw()
+      changeQuery()
     }
     area.scrollTop=area.scrollHeight
   }
@@ -328,7 +387,7 @@ function composer(form,target){
   const tools=document.createElement('div')
   tools.className='composer'
   tools.innerHTML=`<div class="line"><button type="button" class="attach">＋ 附件</button><button type="button" class="emojiToggle" aria-expanded="false">☺ 表情</button><button type="button" class="findChat">搜索</button><small class="push">最大 5 MB</small></div>
-    <input hidden class="searchChat" type="search" placeholder="搜索当前记录中的文字或文件名" aria-label="搜索消息">
+    <input hidden class="searchChat" type="search" maxlength="120" placeholder="${target||room.channel?'搜索历史消息、发言人或文件名':'搜索房间消息'}" aria-label="搜索消息">
     <input type="file" hidden accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.zip,.mp3,.wav,.mp4,.webm">
     <div class="emojiPicker" hidden>${['👍','❤️','😂','🎉','🔥','👏','😄','🤔','👀','👌','😭','🎮','🎧','🚀','✅','🙌'].map(v=>'<button type="button">'+v+'</button>').join('')}</div>
     <div class="draftFile" hidden><img hidden alt="预览"><span></span><button type="button" aria-label="取消附件">×</button></div>

@@ -380,6 +380,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .channelRow .room[draggable=true]:active{cursor:grabbing}
 .channelSettings{flex:none;color:var(--faint)}
 .channelSettings:hover{color:var(--ink)}
+.channelNotify{flex:none;font-size:12px;padding-inline:6px;color:var(--sub)}
 .dragSource{opacity:.5}
 .channelRow.dropBefore{box-shadow:0 -2px var(--accent)}
 .channelRow.dropAfter{box-shadow:0 2px var(--accent)}

@@ -42,6 +42,7 @@ export function modify(meta,actor,data){
 export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},moderate=()=>{},live={}){
   const verifyLogin=loginGuard()
   const db=new DatabaseSync(file)
+  db.function('echo_fold',{deterministic:true},value=>String(value??'').toLowerCase())
   db.exec(`
     PRAGMA foreign_keys=ON;
     PRAGMA busy_timeout=3000;
@@ -77,6 +78,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       channel TEXT PRIMARY KEY REFERENCES channels ON DELETE CASCADE,mode TEXT NOT NULL,salt TEXT,secret BLOB);
     CREATE TABLE IF NOT EXISTS channel_mutes(
       channel TEXT REFERENCES channels ON DELETE CASCADE,account TEXT REFERENCES accounts,PRIMARY KEY(channel,account));
+    CREATE TABLE IF NOT EXISTS channel_notifications(
+      channel TEXT REFERENCES channels ON DELETE CASCADE,account TEXT REFERENCES accounts,
+      mode TEXT NOT NULL CHECK(mode IN ('all','mentions','muted')),PRIMARY KEY(channel,account));
     CREATE TABLE IF NOT EXISTS messages(
       id INTEGER PRIMARY KEY,channel TEXT REFERENCES channels,nick TEXT,body TEXT);
     CREATE TABLE IF NOT EXISTS links(
@@ -274,7 +278,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           check(Number.isSafeInteger(data.through))
           run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
         }else check(action==='thread')
-        return {...history('private_msg',pair,action==='thread'?data.before:undefined),version:threadVersions.get(pair)||''}
+        const reading=action==='thread'
+        return {...history('private_msg',pair,reading?data.before:undefined,false,reading?data.query:undefined),
+          version:threadVersions.get(pair)||''}
       }
     }
     const contacts=all('SELECT * FROM links WHERE (sender=? OR recipient=?) AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pair=links.pair)',id,id).map(link=>{
@@ -382,6 +388,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       WHERE c.space=? ORDER BY COALESCE(p.position,c.rowid)`,space)
     for(const c of rows){
       c.capacity=capacity(c.id)
+      c.notification=notificationMode(c.id,viewer)
       const manager=rank!=='member'
       if(manager)c.silenced=all(`SELECT m.account FROM channel_mutes m JOIN channels c ON c.id=m.channel
         JOIN members b ON b.space=c.space AND b.account=m.account WHERE m.channel=?`,c.id).map(m=>m.account)
@@ -455,6 +462,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function pinCount(key){
     return get("SELECT count(*) AS n FROM messages WHERE channel=? AND json_extract(extras,'$.pinned')=1",key).n
   }
+  function notificationMode(channel,account){
+    return get('SELECT mode FROM channel_notifications WHERE channel=? AND account=?',channel,account)?.mode||'default'
+  }
   function readThrough(key,id){
     return get('SELECT through FROM channel_reads WHERE channel=? AND account=?',key,id)?.through||0
   }
@@ -492,22 +502,35 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       return patch
     }catch(e){db.exec('ROLLBACK');throw e}
   }
-  function history(column,key,before=Number.MAX_SAFE_INTEGER,pins=false){
+  function history(column,key,before=Number.MAX_SAFE_INTEGER,pins=false,search){
     check(Number.isSafeInteger(before)&&before>0,'无效的分页位置')
     const channel=column==='channel_msg',limit=channel?50:100
-    const query=channel
-      ?"SELECT id,extras,nick AS name,body AS text FROM messages WHERE channel=? AND id<?"+(pins?" AND json_extract(extras,'$.pinned')=1":"")
-      :'SELECT id,extras,sender,body,created FROM private_messages WHERE pair=? AND id<?'
+    const table=channel?'messages':'private_messages'
+    const columns=channel?'m.id,m.extras,m.nick AS name,m.body AS text':'m.id,m.extras,m.sender,m.body,m.created'
+    const scope=channel?'m.channel':'m.pair'
+    const filters=[scope+'=?','m.id<?']
+    const params=[key,before]
+    if(channel&&pins)filters.push("json_extract(m.extras,'$.pinned')=1")
+    if(search!==undefined){
+      const term=field(search,120).toLowerCase()
+      const name=channel?'m.nick':'(SELECT a.nick FROM accounts a WHERE a.id=m.sender)'
+      filters.push("json_extract(m.extras,'$.removed') IS NOT 1",
+        `(instr(echo_fold(m.body),?)>0 OR instr(echo_fold(a.filename),?)>0 OR instr(echo_fold(${name}),?)>0)`)
+      params.push(term,term,term)
+    }
     const messages=all(`SELECT m.*,a.id AS fid,a.filename,a.mime,length(a.bytes) AS size
-      FROM (${query} ORDER BY id DESC LIMIT ?) m LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,key,before,limit+1)
+      FROM (SELECT ${columns} FROM ${table} m
+        ${search===undefined?'':`LEFT JOIN attachments a ON a.${column}=m.id`}
+        WHERE ${filters.join(' AND ')} ORDER BY m.id DESC LIMIT ?) m
+      LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,...params,limit+1)
       .map(({fid,filename,mime,size,extras,...m})=>({...m,mid:m.id,author:m.sender,...JSON.parse(extras),
         ...(fid?{file:{id:fid,filename,mime,size}}:{})}))
     const hasMore=messages.length>limit
     if(hasMore)messages.shift()
     return {messages,hasMore}
   }
-  function channelPage(key,before,pins){
-    return {...history('channel_msg',key,before,pins),pinCount:pinCount(key)}
+  function channelPage(key,before,pins,query){
+    return {...history('channel_msg',key,before,pins,query),pinCount:pinCount(key)}
   }
   function reference(table,scope,key,reply){
     if(Number.isSafeInteger(reply)&&get(`SELECT id FROM ${table} WHERE ${scope}=? AND id=?`,key,reply))return reply
@@ -631,6 +654,15 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       const sid=field(data.space,24),rank=role(sid,id)
       check(data.viewer===id&&rank,'无法查看频道',403)
       return {role:rank,...community(sid,rank,id),people:people(sid)}
+    }
+    if(op==='channelNotification'){
+      const channel=field(data.channel,24),mode=data.mode
+      const room=get('SELECT space FROM channels WHERE id=?',channel)
+      check(data.viewer===id&&room&&role(room.space,id),'无法更改此频道的通知',403)
+      check(['default','all','mentions','muted'].includes(mode),'无效的通知选项')
+      if(mode==='default')run('DELETE FROM channel_notifications WHERE channel=? AND account=?',channel,id)
+      else run('INSERT OR REPLACE INTO channel_notifications VALUES(?,?,?)',channel,id,mode)
+      return {mode}
     }
     if(op==='friends'||op==='call'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
