@@ -34,7 +34,7 @@ export function modify(meta,actor,data){
     return {...meta,reactions}
   }
   check(actor&&actor===meta.author,'只能修改自己的消息',403)
-  if(data.operation==='remove')return {author:actor,removed:true}
+  if(data.operation==='remove')return {author:actor,created:meta.created,removed:true}
   check(data.operation==='edit')
   field(data.text,500)
   return {...meta,edited:true}
@@ -541,7 +541,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     return row.lastInsertRowid
   }
   function record(key,name,text,author,reply){
-    const extras={author,mentions:mentions(key,text),reply:reference('messages','channel',key,reply)}
+    const extras={author,created:Date.now(),mentions:mentions(key,text),reply:reference('messages','channel',key,reply)}
     const row=run('INSERT INTO messages(channel,nick,body,extras) VALUES(?,?,?,?)',key,name,text,JSON.stringify(extras))
     return {mid:row.lastInsertRowid,...extras}
   }

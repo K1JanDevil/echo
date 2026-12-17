@@ -286,7 +286,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         function publish(text,reply,file,saved){
           if(!saved&&fixed)saved=accounts.record(data.channel,user.name,text,channel.account,reply)
           if(!saved){
-            saved={mid:token(),author:id,reply:log.has(reply)?reply:undefined}
+            saved={mid:token(),author:id,created:Date.now(),reply:log.has(reply)?reply:undefined}
             log.set(saved.mid,{meta:saved,fid:file?.id})
             if(file?.id&&transient.has(file.id))transient.get(file.id).mid=saved.mid
             while(log.size>200)dropEntry(group,log.keys().next().value)

@@ -241,6 +241,20 @@ function historyControls(area,tools,target,room){
   area.loadOlder=load
   area.cancelPage=()=>{sequence++;loading=failed=false}
 }
+const messageDay=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric'})
+const messageClock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const messageClockFull=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
+
+function messageTimestamp(created){
+  if(!Number.isSafeInteger(created)||created<=0)return {day:'日期未知',time:''}
+  const date=new Date(created)
+  if(Number.isNaN(date.getTime()))return {day:'日期未知',time:''}
+  const day=messageDay.format(date)
+  const full=day+' '+messageClockFull.format(date)
+  return {day,time:`<time class="chatTime" datetime="${date.toISOString()}" title="${esc(full)}"
+    aria-label="${esc(full)}">${messageClock.format(date)}</time>`}
+}
+
 function messageTools(area,form,tools,target,room){
   const actor=target||room.channel?accountState.me?.id:room.id
   const input=form.querySelector('input')
@@ -376,9 +390,11 @@ function messageTools(area,form,tools,target,room){
       const label=searching?'正在搜索…':searchError?'搜索失败，点击重试':moreResults?'加载更早的搜索结果':''
       header=label?'<button class="loadHistory" data-search type="button" '+(searching?'disabled':'')+'>'+label+'</button>':''
     }else header=area.pageHeader?.()||''
+    let previousDay
     area.innerHTML=header+ (rows.map(m=>{
-      const name=target?'':'<b>'+esc(m.name)+'</b>　'
-      const time=target?'<small>'+new Date(m.created).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</small>':''
+      const {day,time}=messageTimestamp(m.created)
+      const separator=day===previousDay?'':`<div class="chatDate"><span>${esc(day)}</span></div>`
+      previousDay=day
       let body='<span class="muted">消息已撤回</span>'
       if(!m.removed){
         const quote=m.reply?'<div class="quote">'+esc(summary(lookup(m.reply)))+'</div>':''
@@ -389,7 +405,8 @@ function messageTools(area,form,tools,target,room){
         const attachment=m.fileRemoved?'<div class="muted attachmentRemoved">附件已移除</div>':attachmentCard(m.file)
         body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
       }
-      return '<div class="'+(target?'bubble'+(m.sender===actor?' own':''):'chatRow')+'">'+name+body+time+'</div>'
+      if(target)return separator+'<div class="bubble'+(m.sender===actor?' own':'')+'">'+body+time+'</div>'
+      return separator+`<div class="chatRow"><div class="chatMeta"><b>${esc(m.name)}</b>${time}</div>${body}</div>`
     }).join('')||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
   }
   area.onclick=e=>{

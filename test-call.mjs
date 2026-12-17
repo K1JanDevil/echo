@@ -342,6 +342,8 @@ try{
   await b("chat();$('#panel input').value='<hi>';$('#panel form').requestSubmit();dlg.close()")
   await wait(()=>a("current.log[0]?.text==='<hi>'"),'chat')
   await wait(()=>b("current.log[0]?.text==='<hi>'"),'own chat echo')
+  assert.ok(await a("Number.isSafeInteger(current.log[0].created)&&current.log[0].created>0"))
+  assert.equal(await a("current.log[0].created"),await b("current.log[0].created"))
   assert.equal(await b('current.unread'),0)
   assert.equal(await a('current.unread'),1)
   const attachImage=(submit=true,width=135)=>`(async()=>{
@@ -559,6 +561,8 @@ try{
   assert.ok(await b("$('.menu').classList.contains('hasUpdates')&&$('.friendCount').textContent==='1'"))
   await b("$('.openDm').click()")
   await wait(()=>b("$('#thread').textContent.includes('<hello>')"),'private receive')
+  assert.equal(await b("document.querySelectorAll('#thread .chatDate').length"),1)
+  assert.ok(await b("$('#thread .chatTime').dateTime.endsWith('Z')"))
   assert.ok(await b("!$('#thread hello')&&$('#panel').scrollWidth<=$('#panel').clientWidth&&current.log.length===1&&current.log[0].file.filename==='echo-note.txt'"))
   await a(attachImage())
   await wait(()=>a("!!$('#thread .fileCard')"),'sent image')
@@ -680,6 +684,19 @@ try{
   await b("$('.pins').click();$('#messages').scrollTop=0;$('.loadHistory').click()")
   await wait(()=>b("!current.hasMore&&current.log.some(m=>m.pinned)"),'channel earlier page')
   assert.ok(await b("$('#messages').scrollTop>0&&new Set(current.log.map(m=>m.mid)).size===current.log.length"))
+  assert.deepEqual(await b(`(()=>{
+    const area=$('#messages')
+    const fixture=[
+      {name:'旧消息',text:'旧记录'},
+      {name:'A',text:'前一天',created:new Date(2025,11,31,23,59).getTime()},
+      {name:'A',text:'新的一天',created:new Date(2026,0,1,0,1).getTime()},
+      {name:'A',text:'同一天',created:new Date(2026,0,1,12,34).getTime()}
+    ]
+    area.draw(fixture)
+    const found=[...area.querySelectorAll('.chatDate,.chatTime')].map(el=>el.textContent.trim())
+    area.draw(current.log)
+    return found
+  })()`),['日期未知','2025年12月31日','23:59','2026年1月1日','00:01','12:34'])
   await b("dlg.close()")
   console.log('PASS: full history, scroll retention and pin outside latest 50')
   await a("manageChannel(current.channel)")

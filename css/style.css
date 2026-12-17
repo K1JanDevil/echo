@@ -201,7 +201,11 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 #messages,#thread{overflow-anchor:none}
 .loadHistory{display:block;flex:none;width:100%;padding:9px 4px;margin-bottom:6px;font-size:13px;color:var(--accent-ink);background:var(--surface-2)}
 .chatRow{padding:10px 0;border-bottom:1px solid var(--line);display:flow-root}
-.chatRow>b{font-weight:600}
+.chatMeta{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:3px}
+.chatMeta b{min-width:0;font-weight:600}
+.chatTime{color:var(--sub);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chatDate{display:flex;align-items:center;gap:8px;padding:6px 0;color:var(--sub);font-size:12px;flex-shrink:0}
+.chatDate::before,.chatDate::after{content:"";flex:1;height:1px;background:var(--line)}
 .messageMore{float:right;padding:3px 7px;color:var(--sub);font-size:12px;letter-spacing:1px}
 .quote,.vote,.replyDraft{background:var(--surface-2);border-radius:8px;padding:5px 9px;margin:5px 0;color:var(--sub);font-size:12px}
 .quote,.replyDraft{border-left:3px solid var(--accent);overflow-wrap:anywhere}
@@ -253,6 +257,7 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 .bubble{max-width:85%;align-self:flex-start;overflow-wrap:anywhere;background:var(--surface-2);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 12px}
 .bubble.own{align-self:flex-end;background:var(--accent-soft);border-color:transparent;border-radius:14px 14px 4px 14px}
 .bubble small{display:block;text-align:right;font-size:10px;margin-top:4px}
+.bubble .chatTime{display:block;text-align:right;margin-top:4px}
 
 /* Voice settings */
 dialog[open]:has(#audioForm){display:flex;flex-direction:column;overflow:hidden}
