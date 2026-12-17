@@ -268,6 +268,7 @@ partial class Echo : Form {
       if(quitting)return;
       await web.EnsureCoreWebView2Async(env);
       var core=web.CoreWebView2;
+      core.Settings.UserAgent+=" EchoDesktop/1";
       core.Settings.AreDefaultContextMenusEnabled=false;
       core.Settings.IsStatusBarEnabled=false;
       core.ContainsFullScreenElementChanged+=(o,e)=>SetFullscreen(core.ContainsFullScreenElement);

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
 
 const token=()=>randomBytes(18).toString('base64url')
-const scripts=['account','channels','community','dashboard','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','main']
+const scripts=['account','security','channels','community','dashboard','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','main']
 const files=new Map([['/','index.html'],['/css/style.css','css/style.css'],['/sw.js','sw.js'],
   ...scripts.map(name=>['/js/'+name+'.js','js/'+name+'.js']),
   ['/manifest.webmanifest','manifest.webmanifest'],...['icon-192.png','icon-512.png','icon-maskable-512.png','apple-touch-icon.png'].map(name=>['/icons/'+name,'icons/'+name])])
@@ -54,6 +54,12 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       }
     }
   },{
+    revoke(device){
+      for(const member of sessions.values())if(member.device===device){
+        member.send({type:'signedOut'})
+        member.close()
+      }
+    },
     count(channel){return rooms.get('channel:'+channel)?.members.size||0},
     list(channel,manager,byAccount){
       const peers=rooms.get('channel:'+channel)?.members
@@ -198,9 +204,10 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         return end(200,bytes)
       }
       const auth=req.url==='/account'&&['login','register'].includes(data.op)
+      const changing=req.url==='/account'&&data.op==='security'&&data.action==='password'
       const now=Date.now()
-      if(auth||req.url==='/join'){
-        const attempts=auth?authAttempts:joins
+      if(auth||changing||req.url==='/join'){
+        const attempts=auth||changing?authAttempts:joins
         const address=req.socket.remoteAddress
         for(const [key,limit] of attempts)if(limit.until<=now)attempts.delete(key)
         const limit=attempts.get(address)??{count:0,until:now+60000}
@@ -210,7 +217,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         }
         limit.count++
         attempts.set(address,limit)
-        if((auth||(data.channel===undefined&&data.call===undefined))&&password&&(typeof data.password!=='string'||!timingSafeEqual(digest,hash(data.password))))return end(401,'服务器口令不正确')
+        if(!changing&&(auth||(data.channel===undefined&&data.call===undefined))&&password&&(typeof data.password!=='string'||!timingSafeEqual(digest,hash(data.password))))return end(401,'服务器口令不正确')
       }
       if(req.url==='/account'){
         try{
@@ -233,7 +240,8 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         let channel
         try{channel=direct?accounts.enterCall(req,data.call):fixed?await accounts.channel(req,data.channel,data.password):null}
         catch(e){return end(e.status||500,e.status?e.message:'无法进入频道')}
-        if((fixed||direct)&&!channel)return end(403)
+        const device=accounts.device(req)
+        if((fixed||direct)&&(!channel||!device))return end(403)
         const room=direct?'direct:'+data.call:fixed?'channel:'+data.channel:data.room
         const {name,title}=channel||data
         if(!direct&&!fixed&&(typeof room!=='string'||!/^[\w-]{24}$/.test(room)||!safe(name,24)||!safe(title,36)))return end(400)
@@ -280,7 +288,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           }
           broadcast({type:'chat',id,name:user.name,text,file,...saved})
         }
-        const member={key,send,close,user,peers,broadcast,publish,log,group,since:now,count:0,direct,channel:data.channel,space:channel?.space,account:channel?.account}
+        const member={key,device,send,close,user,peers,broadcast,publish,log,group,since:now,count:0,direct,channel:data.channel,space:channel?.space,account:channel?.account}
         peers.set(id,member)
         sessions.set(key,member)
         return

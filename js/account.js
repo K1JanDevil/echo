@@ -15,6 +15,7 @@ async function accountAction(data){
   }
   const next=await res.json()
   if(next.me?.id!==accountState.me?.id){
+    loginAlert=null
     clearCallBox()
     contacts=[]
     chatDrafts.clear()

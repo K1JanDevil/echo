@@ -15,7 +15,13 @@ function updateBadge(){
 }
 async function socialRequest(fields={}){
   const viewer=accountState.me?.id
+  const generation=revision
   const response=await post('/account',{op:'friends',viewer,...fields},{signal:AbortSignal.timeout(10000)})
+  if(response.status===401&&viewer&&viewer===accountState.me?.id&&generation===revision){
+    // A request already in flight during a password change may carry the previous cookie.
+    const check=await post('/account',{op:'state'},{signal:AbortSignal.timeout(6000)})
+    if(check.ok&&(await check.json()).me?.id!==viewer&&generation===revision&&viewer===accountState.me?.id)signedOut()
+  }
   if(!response.ok)throw Error(await response.text()||'暂时无法连接')
   if(accountState.me?.id!==viewer)throw Error('账号已切换')
   return response.json()
@@ -235,6 +241,7 @@ async function refreshFriends(force=false){
     const result=await socialRequest()
     if(version===callRevision)updateCall(result.call)
     if(seq!==revision)return
+    loginNotice(result.loginAlert)
     const newMessage=result.contacts.find(c=>{
       const previous=contacts.find(p=>p.id===c.id&&p.status==='friend')
       const reading=conversation===c.id&&readingChat($('#thread'))

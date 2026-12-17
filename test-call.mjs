@@ -718,6 +718,34 @@ try{
   await b("$('.openDm').click()")
   assert.ok(await b("dlg.querySelector('h3').textContent.includes('<队友>')"))
   console.log('PASS: private alias and muted DM with unread badge')
+  await a('dlg.close()')
+  await a.resize(320)
+  await a("$('.securityLink').click()")
+  await wait(()=>a("document.querySelectorAll('.deviceRow').length===1"),'one device')
+  await b("dlg.close();act({op:'logout'})")
+  await wait(()=>b("!waiting&&!accountState.me"),'sign out second browser')
+  await submit(b,'login',{login:'Alice',pass:'test-password',password:'test-only-room-passcode'})
+  await a("refreshFriends(true)")
+  await wait(()=>a("!!loginAlert&&!$('.securityLink span').hidden"),'new login alert')
+  await wait(()=>a("document.querySelectorAll('.deviceRow').length===2"),'two devices')
+  assert.ok(await a("!$('.loginWarning').hidden&&dlg.scrollWidth<=dlg.clientWidth"))
+  await a("$('.loginWarning button').click()")
+  await wait(()=>a("$('.loginWarning').hidden"),'acknowledged login')
+  await a(`{
+    const form=$('#securityPanel form')
+    $('#securityPanel details').open=true
+    form.elements.currentPass.value='test-password'
+    form.elements.newPass.value='another-test-password'
+    form.elements.again.value='different-password'
+    form.requestSubmit()
+  }`)
+  assert.ok(await a("$('#securityPanel [role=status]').textContent.includes('不一致')"))
+  await a("$('#securityPanel [name=again]').value='another-test-password';$('#securityPanel form').requestSubmit()")
+  await wait(()=>a("$('#securityPanel [role=status]').textContent.includes('密码已修改')&&document.querySelectorAll('.deviceRow').length===1"),'password updated')
+  await b("refreshFriends(true)")
+  await wait(()=>b("!current&&!accountState.me&&!!$('.lobby')"),'session revoked')
+  await submit(b,'login',{login:'Alice',pass:'another-test-password',password:'test-only-room-passcode'})
+  console.log('PASS: device list, new login, password change, remote sign-out and re-login')
 }finally{
   for(const socket of sockets)socket.close()
   await delay(150)

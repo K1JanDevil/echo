@@ -321,6 +321,21 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 #editor .primary{width:100%}
 #editor select{margin-top:10px}
 #editorError{color:var(--danger-ink)}
+.socialBar{flex-wrap:wrap}
+.socialBar small{min-width:0;overflow-wrap:anywhere}
+.securityLink span{color:var(--accent-ink);font-weight:600}
+#securityPanel{display:grid;gap:12px;overflow-wrap:anywhere}
+#securityPanel .devices{border-block:1px solid var(--line);max-height:34dvh;overflow:auto}
+.deviceRow{display:grid;gap:5px;padding:12px 0}
+.deviceRow+.deviceRow{border-top:1px solid var(--line)}
+.deviceRow>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.deviceRow>div small,.loginWarning b{color:var(--accent-ink)}
+.deviceRow button,.deviceRow>div small{flex:none}
+#securityPanel summary{cursor:pointer;font-weight:600;padding:6px 0}
+#securityPanel form{display:grid;gap:12px;margin-top:10px}
+#securityPanel [role=status]{font-size:13px;margin:0}
+#securityPanel [role=status]:empty{display:none}
+.loginWarning{border-radius:10px;background:var(--accent-soft);padding:12px;font-size:13px}
 .member{margin:10px 0;overflow-wrap:anywhere}
 .member button{padding:8px 6px}
 .photoEditor{display:flex;align-items:center;gap:15px;margin:10px 0}

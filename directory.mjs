@@ -7,6 +7,16 @@ import {loginGuard} from './login-guard.mjs'
 const derive=promisify(scrypt)
 const token=()=>randomBytes(18).toString('base64url')
 const hash=value=>createHash('sha256').update(value).digest('hex')
+function deviceInfo(req){
+  const ua=req.headers['user-agent']||''
+  const system=/Android/.test(ua)?'Android':/iPhone|iPad/.test(ua)?'iOS':/Windows/.test(ua)?'Windows':
+    /Macintosh/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':'未知系统'
+  const app=/EchoDesktop\//.test(ua)?'Echo 桌面版':/Edg[A-Za-z]*\//.test(ua)?'Edge':
+    /Firefox|FxiOS/.test(ua)?'Firefox':/Chrome|CriOS/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'其他客户端'
+  const ip=(req.socket.remoteAddress||'').replace(/^::ffff:/,'')
+  const network=ip==='::1'||ip.startsWith('127.')?'本机':ip.includes(':')?ip.split(':').slice(0,3).join(':')+':…':ip.replace(/\.\d+$/,'.*')
+  return {label:app+' · '+system,network}
+}
 function check(ok,message='请求无效',status=400){
   if(!ok)throw Object.assign(new Error(message),{status})
 }
@@ -111,6 +121,32 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       COMMIT;`)
   }
   const sessions=new Map()
+  const passwordGuard=loginGuard()
+  function revoke(key){
+    const s=sessions.get(key)
+    if(!s)return
+    sessions.delete(key)
+    clearTimeout(s.timer)
+    live.revoke?.(s.device)
+    const call=calls.get(s.id)
+    if(call?.caller===s.device||call?.answerer===s.device)finishCall(call)
+  }
+  function issue(value,s){
+    const key=hash(value)
+    clearTimeout(s.timer)
+    s.until=Date.now()+86400000
+    s.timer=setTimeout(()=>revoke(key),86400000).unref()
+    sessions.set(key,s)
+  }
+  function devices(s){
+    const list=[]
+    for(const item of sessions.values()){
+      if(item.id!==s.id||item.until<=Date.now())continue
+      const {device,label,network,created,seen,until}=item
+      list.push({device,label,network,created,seen,until,current:s===item})
+    }
+    return {devices:list.sort((a,b)=>Number(b.current)-Number(a.current)||b.created-a.created),alert:s.alert}
+  }
   const calls=new Map()
   function finishCall(c){
     if(!c||calls.get(c.from)!==c)return
@@ -131,7 +167,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     return {id:c.id,incoming,accepted:c.accepted,other}
   }
   const presence=id=>get('SELECT mode,signature FROM availability WHERE account=?',id)||{mode:'online',signature:''}
-  function callAction(id,data){
+  function callAction(id,data,device){
     const c=calls.get(id)
     if(data.action==='dial'){
       const to=field(data.target,24)
@@ -141,7 +177,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       check(online(to)&&mode!=='invisible','好友当前不在线',409)
       check(mode!=='busy','好友正在忙，暂不接听语音',409)
       check(!c&&!calls.has(to),'正在通话中',409)
-      const next={id:token(),from:id,to,accepted:false,joined:new Set()}
+      const next={id:token(),from:id,to,caller:device,accepted:false,joined:new Set()}
       next.timer=setTimeout(()=>finishCall(next),30000)
       calls.set(id,next)
       calls.set(to,next)
@@ -150,6 +186,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       if(data.action==='answer'){
         check(c.to===id&&!c.accepted,'无法接听',403)
         c.accepted=true
+        c.answerer=device
         clearTimeout(c.timer)
         c.timer=setTimeout(()=>finishCall(c),20000)
       }else if(data.action==='end')finishCall(c)
@@ -158,9 +195,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     return {call:callState(id)}
   }
   function enterCall(req,key){
-    const {id}=session(req)
+    const {id,device}=session(req)
     const c=calls.get(id)
-    if(!c?.accepted||c.id!==key||c.joined.has(id))return
+    if(!c?.accepted||c.id!==key||c.joined.has(id)||device!==(id===c.from?c.caller:c.answerer))return
     const me=profile(id)
     return {account:id,name:me.nick,photo:me.photo,color:me.color,title:callState(id).other.nick,
       connect(){
@@ -268,7 +305,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const cookie=req.headers.cookie?.split(/; */).find(v=>v.startsWith(prefix))
     const key=hash(cookie?.slice(prefix.length)||'')
     const value=sessions.get(key)
-    return {key,id:value?.until>Date.now()?value.id:null}
+    return value?.until>Date.now()?{key,id:value.id,device:value.device}:{key,id:null}
   }
   const grantNames=new Map([['announcement','管理公告'],['channel','新建频道'],['audit','查看操作日志']])
   const capacity=channel=>get('SELECT capacity FROM channel_limits WHERE channel=?',channel)?.capacity??6
@@ -499,8 +536,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const {key,id}=session(req)
     const setCookie=(value,age)=>res.setHeader('Set-Cookie',cookieName(req)+'='+value+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+age+(secure?'; Secure':''))
     if(op==='logout'){
-      finishCall(calls.get(id))
-      sessions.delete(key)
+      revoke(key)
       setCookie('',0)
       return {me:null,spaces:[]}
     }
@@ -521,18 +557,50 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           const secret=await derive(data.pass,salt,64)
           return row&&timingSafeEqual(row.secret,secret)
         })
-        check(valid,'账号或密码错误',401)
+        check(valid&&get('SELECT salt FROM accounts WHERE id=?',uid)?.salt===salt,'账号或密码错误',401)
       }
       const value=token()
-      sessions.delete(key)
-      for(const [k,v] of sessions)if(v.until<=Date.now())sessions.delete(k)
-      sessions.set(hash(value),{id:uid,seen:Date.now(),until:Date.now()+86400000})
+      revoke(key)
+      const created=Date.now(),device=token(),details=deviceInfo(req)
+      for(const other of sessions.values())if(other.id===uid)other.alert={device,created,...details}
+      issue(value,{id:uid,device,created,seen:created,...details})
       setCookie(value,86400)
       return info(uid)
     }
     if(op==='state'&&!id)return {me:null,spaces:[]}
     check(id,'请重新登录',401)
-    sessions.get(key).seen=Date.now()
+    const active=sessions.get(key)
+    active.seen=Date.now()
+    if(op==='security'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      const {action}=data
+      if(action==='ack'){
+        if(active.alert?.device===data.device)delete active.alert
+      }else if(action==='password'){
+        const {currentPass,newPass}=data
+        check([currentPass,newPass].every(v=>typeof v==='string'&&v.length>=8&&v.length<=128),'密码需为 8 至 128 个字符')
+        check(currentPass!==newPass,'请使用不同的新密码')
+        const row=get('SELECT salt,secret FROM accounts WHERE id=?',id)
+        const valid=await passwordGuard(id,async()=>timingSafeEqual(row.secret,await derive(currentPass,row.salt,64)))
+        check(valid,'当前密码不正确',403)
+        const salt=token(),secret=await derive(newPass,salt,64)
+        check(session(req).id===id,'请重新登录',401)
+        check(run('UPDATE accounts SET salt=?,secret=? WHERE id=? AND salt=?',salt,secret,id,row.salt).changes,'密码已变更，请重试',409)
+        sessions.delete(key)
+        const value=token()
+        issue(value,active)
+        setCookie(value,86400)
+      }else check(['list','revoke','others'].includes(action))
+      if(action==='revoke'||action==='others'||action==='password'){
+        let removed=false
+        for(const [k,s] of sessions)if(s.id===id&&s!==active&&(action!=='revoke'||data.device===s.device)){
+          revoke(k)
+          removed=true
+        }
+        check(action!=='revoke'||removed,'该登录已结束，请刷新',409)
+      }
+      return devices(active)
+    }
     if(op==='audit'){
       const sid=field(data.space,24)
       check(allowed(sid,id,op),'无权查看操作日志',403)
@@ -545,8 +613,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     if(op==='friends'||op==='call'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
-      if(op==='call')return callAction(id,data)
-      return friends(id,data)
+      if(op==='call')return callAction(id,data,active.device)
+      const result=friends(id,data)
+      if(active.alert)result.loginAlert=active.alert
+      return result
     }
     const {space}=data
     if(op==='profile'){
@@ -685,7 +755,8 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     return info(id)
   }
-  return {api,channel,record,markRead,change,enterCall,saveFile,download,whoami:req=>session(req).id||null,close:()=>{
+  return {api,channel,record,markRead,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
+    for(const s of sessions.values())clearTimeout(s.timer)
     for(const c of calls.values())clearTimeout(c.timer)
     db.close()
   }}

@@ -126,7 +126,7 @@ async function join(room,name,title,password,channel,attempt=0,direct){
       if(res.status===401||res.status===403){
         const error=await res.text()
         if(current!==s)return
-        if(!error){accountState={me:null,spaces:[]};return leave(s,'请重新登录后进入频道')}
+        if(!error)return signedOut()
         leave(s,error)
         const c=activeSpace()?.channels.find(c=>c.id===channel)
         if(res.status===401&&c){c.access='password';askChannelPassword(c,error)}
@@ -159,6 +159,7 @@ async function join(room,name,title,password,channel,attempt=0,direct){
 }
 function receive(s,event){
   const {type,id,user}=event
+  if(type==='signedOut')return signedOut()
   if(type==='callEnded')return leave(s,'对方已挂断')
   if(type==='moved'&&s.channel&&current===s){
     const dest=event.destination,space=activeSpace()

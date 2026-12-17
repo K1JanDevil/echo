@@ -5,6 +5,64 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {loginGuard} from './login-guard.mjs'
 
+test('device isolation, channel revocation and password rotation',async t=>{
+  const server=createServer()
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const base='http://127.0.0.1:'+server.address().port
+  const post=(cookie,data,path='/account')=>fetch(base+path,{method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(data)})
+  const pass='sample-pass',next='new-sample-pass'
+  const login=async(op='login',name='sample',password=pass)=>{
+    const res=await post('',{op,login:name,nick:name,pass:password})
+    assert.equal(res.status,200)
+    return {cookie:res.headers.get('set-cookie').split(';')[0],id:(await res.json()).me.id}
+  }
+  const {cookie:main,id}=await login('register')
+  const {cookie:second}=await login()
+  const other=await login('register','other')
+  const request=(cookie,action,extra={})=>post(cookie,{op:'security',viewer:id,action,...extra})
+  const {devices,alert}=await (await request(main,'list')).json()
+  assert.equal(devices.length,2)
+  assert.equal(devices[0].current,true)
+  assert.equal(alert.device,devices[1].device)
+  assert.equal(devices[1].network,'本机')
+  assert.equal((await request(other.cookie,'list')).status,401)
+  assert.equal((await request(other.cookie,'revoke',{viewer:other.id,device:alert.device})).status,409)
+  assert.equal((await request(main,'revoke',{device:devices[0].device})).status,409)
+  const channel=(await (await post(main,{op:'create',label:'Security'})).json()).spaces[0].channels[0].id
+  async function join(cookie){
+    const response=await post(cookie,{channel},'/join')
+    assert.equal(response.status,200)
+    const chunk=await response.body.getReader().read()
+    return JSON.parse(new TextDecoder().decode(chunk.value).split('\n')[0]).key
+  }
+  const key=await join(main),remote=await join(second)
+  const chat=key=>post('',{key,type:'chat',text:'check'},'/event')
+  assert.equal((await request(main,'revoke',{device:alert.device})).status,200)
+  assert.equal((await chat(remote)).status,401)
+  assert.equal((await chat(key)).status,204)
+  assert.equal((await request(second,'list')).status,401)
+  const third=await login()
+  await request(main,'others')
+  assert.equal((await request(third.cookie,'list')).status,401)
+  const fourth=await login(),another=await join(fourth.cookie)
+  assert.equal((await request(main,'password',{currentPass:'wrong-password',newPass:next})).status,403)
+  assert.equal((await chat(another)).status,204)
+  const result=await request(main,'password',{currentPass:pass,newPass:next})
+  assert.equal(result.status,200)
+  const fresh=result.headers.get('set-cookie').split(';')[0]
+  assert.notEqual(main,fresh)
+  assert.equal((await request(main,'list')).status,401)
+  assert.equal((await request(fourth.cookie,'list')).status,401)
+  assert.equal((await chat(another)).status,401)
+  assert.equal((await chat(key)).status,204)
+  assert.equal((await request(fresh,'list')).status,200)
+  assert.equal((await post('',{op:'login',login:'sample',pass})).status,401)
+  assert.equal((await login('login','sample',next)).id,id)
+  assert.equal((await post(fresh,{op:'logout'})).status,200)
+  assert.equal((await chat(key)).status,401)
+})
+
 test('login cooldown, bounded backoff, concurrent verification and reset',async()=>{
   let now=0
   const verify=loginGuard(()=>now)
