@@ -1,5 +1,4 @@
 // App preferences, notification sounds, the settings dialog and theme
-// Application preferences and notifications
 const defaults={quiet:false,ring:true,dm:true,channel:true,tone:true,volume:45,pttKey:'V',reduce:false}
 let prefs={...defaults}
 try{
@@ -55,7 +54,7 @@ function channelNotificationButton(channel){
   const mode=channel.notification||'default'
   const name=esc(channel.label+'通知设置 · '+channelNotificationLabels[mode])
   return `<button type="button" class="channelNotify" title="${name}" aria-label="${name}"
-    onclick="editChannelNotification('${channel.id}')">${mode==='muted'?'已静音':'通知'}</button>`
+    onclick="editChannelNotification('${channel.id}')">${icon(mode==='muted'?'bellOff':'bell')}<span>${mode==='muted'?'已静音':'通知'}</span></button>`
 }
 function editChannelNotification(id){
   const viewer=accountState.me?.id,space=activeSpace()
@@ -63,6 +62,7 @@ function editChannelNotification(id){
   if(!viewer||!channel)return
   releaseTalk()
   const box=document.createElement('dialog')
+  box.id='notifyEditor'
   box.setAttribute('aria-label','频道通知')
   box.innerHTML=`<h3>${esc(channel.label)}</h3><form>
     <label>消息通知<select name="mode">${Object.entries(channelNotificationLabels)

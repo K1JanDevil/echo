@@ -397,15 +397,16 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .statusLabel.online::before{background:#22b07d}
 .statusLabel.away::before{background:#e3a32f}
 .statusLabel.busy::before{background:#e5525a}
-#presenceEditor label{display:block;margin:16px 0 4px}
-#presenceEditor select,#presenceEditor input{display:block;width:100%;margin:7px 0}
+#presenceEditor label,#notifyEditor label{display:block;margin:16px 0 4px}
+#presenceEditor select,#presenceEditor input,#notifyEditor select{display:block;width:100%;margin:7px 0}
 .signature{overflow-wrap:anywhere;margin-top:4px}
 
 /* Channels, roster, moderation */
 .channelTree{min-width:0;flex:none}
 .channelRow{display:flex;align-items:center;min-width:0;gap:3px}
 .channelRow .room{flex:1;min-width:0}
-.channelTree .channelRow .room{gap:7px}
+.channelTree .channelRow .room{gap:6px;padding-inline:10px}
+aside .channelSettings,aside .channelNotify{padding-inline:6px}
 .channelRow small{margin-left:auto;white-space:nowrap}
 .channelRow .occupancy+small{margin-left:0}
 .channelRow .room[draggable=true]{cursor:grab}
@@ -413,6 +414,11 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .channelSettings{flex:none;color:var(--faint)}
 .channelSettings:hover{color:var(--ink)}
 .channelNotify{flex:none;font-size:12px;padding-inline:6px;color:var(--sub)}
+.channelNotify:hover{color:var(--ink)}
+/* The dashboard has room for the word; the narrow sidebar shows only the bell */
+.channelNotify svg{display:none}
+aside .channelNotify svg{display:block;width:16px;height:16px}
+aside .channelNotify span{display:none}
 .dragSource{opacity:.5}
 .channelRow.dropBefore{box-shadow:0 -2px var(--accent)}
 .channelRow.dropAfter{box-shadow:0 2px var(--accent)}
