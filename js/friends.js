@@ -261,10 +261,12 @@ async function loadThread(text,reply){
   $('#socialError').textContent=''
   const viewedLast=area.unreadWindow?.messages.at(-1)?.mid||last
   if(viewedLast&&Number(area.dataset.read||0)<viewedLast&&readingChat(area)){
-    const {firstUnread}=await socialRequest({action:'read',target,through:viewedLast})
+    const {unread,stale}=await socialRequest({action:'read',target,through:viewedLast,readVersion:area.readVersion})
+    if(stale){area.readBlocked=true;return}
+    if(area.markingUnread||!area.isConnected)return
     area.dataset.read=String(viewedLast)
     const contact=contacts.find(c=>c.id===target)
-    if(contact&&!firstUnread){contact.unread=0;updateBadge()}
+    if(contact){contact.unread=unread;updateBadge()}
   }
 }
 async function refreshFriends(force=false){

@@ -333,7 +333,7 @@ function receive(s,event){
     if(s.channel){
       s.changes++
       s.pinCount=pinCount
-      if(event.mid>s.through&&event.author!==accountState.me?.id){
+      if(event.mid>s.through&&(event.author!==accountState.me?.id||event.mid===s.marked)){
         if(event.removed)s.unread=Math.max(0,s.unread-1)
         if(m||pin)s.mentions=Math.max(0,s.mentions+Number(mentionsMe(event))-Number(mentionsMe(m||pin)))
         if(event.removed||m||pin)render()

@@ -106,6 +106,12 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       channel_msg INTEGER UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
       private_msg INTEGER UNIQUE REFERENCES private_messages(id) ON DELETE CASCADE,
       CHECK ((channel_msg IS NULL) != (private_msg IS NULL)));
+    CREATE TABLE IF NOT EXISTS channel_unread_marks(
+      channel TEXT REFERENCES channels ON DELETE CASCADE,account TEXT REFERENCES accounts,
+      marked INTEGER,readVersion INTEGER NOT NULL,PRIMARY KEY(channel,account));
+    CREATE TABLE IF NOT EXISTS private_unread_marks(
+      pair TEXT REFERENCES links ON DELETE CASCADE,account TEXT REFERENCES accounts,
+      marked INTEGER,readVersion INTEGER NOT NULL,PRIMARY KEY(pair,account));
   `)
   const get=(sql,...args)=>db.prepare(sql).get(...args)
   const all=(sql,...args)=>db.prepare(sql).all(...args)
@@ -275,18 +281,30 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           change('private_msg',pair,id,data)
           threadVersions.set(pair,token())
         }else if(action==='read'){
-          check(Number.isSafeInteger(data.through))
-          run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
+          check(reference('private_messages','pair',pair,data.through),'无效的已读位置')
+          const applied=changeReadProgress(()=>{
+            const mark=unreadMark('pair',pair,id)
+            if(mark.readVersion!==(data.readVersion??0))return false
+            run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
+            clearUnreadMark('pair',pair,id,data.through)
+            return true
+          })
+          if(!applied)return {stale:true}
+        }else if(action==='markUnread'){
+          return setUnreadMark('pair',pair,id,data.mid,()=>{
+            run('UPDATE private_messages SET unread=(id>=?) WHERE pair=? AND sender=? AND unread IS NOT (id>=?)',
+              data.mid,pair,target,data.mid)
+          },()=>privateUnread(pair,id,target))
         }else if(action==='context'){
           return {messages:messageContext('private_msg',pair,data.mid)}
         }else check(action==='thread')
         const reading=action==='thread'
-        const firstUnread=get(`SELECT min(id) AS firstUnread FROM private_messages WHERE pair=? AND sender=?
-          AND unread=1 AND json_extract(extras,'$.removed') IS NOT 1`,pair,target).firstUnread
+        const status=privateUnread(pair,id,target)
+        const {firstUnread}=status
         const page=reading&&data.unread===true?unreadPage('private_msg',pair,firstUnread):
           reading&&data.after!==undefined?forwardPage('private_msg',pair,data.after):
           history('private_msg',pair,reading?data.before:undefined,false,reading?data.query:undefined)
-        return {...page,firstUnread,
+        return {...page,...status,
           version:threadVersions.get(pair)||''}
       }
     }
@@ -304,8 +322,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         p.online=online(other)&&mode!=='invisible'
         p.mode=p.online?mode:'offline'
         p.signature=signature
-        p.unread=get(`SELECT count(*) AS n FROM private_messages WHERE pair=? AND sender=? AND unread=1
-          AND json_extract(extras,'$.removed') IS NOT 1`,link.pair,other).n
+        p.unread=privateUnread(link.pair,id,other).unread
       }
       return p
     })
@@ -461,10 +478,56 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       history:messages,hasMore,pinCount:pinCount(key),counts:unreadCounts(me.login,key,through,id),account:id,space:row.space}
   }
   function unreadCounts(login,key,through,id){
-    return get(`SELECT count(*) AS unread,min(id) AS firstUnread,
+    const mark=unreadMark('channel',key,id)
+    const counts=get(`SELECT count(*) AS unread,min(id) AS firstUnread,
       count(CASE WHEN EXISTS (SELECT 1 FROM json_each(extras,'$.mentions') WHERE value=?) THEN 1 END) AS mentions
-      FROM messages WHERE channel=? AND id>? AND json_extract(extras,'$.author') IS NOT ?
-      AND json_extract(extras,'$.removed') IS NOT 1`,login,key,through,id)
+      FROM messages WHERE channel=? AND id>? AND (json_extract(extras,'$.author') IS NOT ? OR id=?)
+      AND json_extract(extras,'$.removed') IS NOT 1`,login,key,through,id,mark.marked)
+    return {...counts,...mark}
+  }
+  function privateUnread(pair,id,sender){
+    const mark=unreadMark('pair',pair,id)
+    const counts=get(`SELECT count(*) AS unread,min(id) AS firstUnread FROM private_messages
+      WHERE pair=? AND ((sender=? AND unread=1) OR id=?) AND json_extract(extras,'$.removed') IS NOT 1`,
+      pair,sender,mark.marked)
+    return {...counts,...mark}
+  }
+  const unreadMarkTable=scope=>scope==='channel'?'channel_unread_marks':'private_unread_marks'
+  function unreadMark(scope,key,id){
+    return get(`SELECT marked,readVersion FROM ${unreadMarkTable(scope)} WHERE ${scope}=? AND account=?`,key,id)||
+      {marked:null,readVersion:0}
+  }
+  function clearUnreadMark(scope,key,id,through){
+    run(`UPDATE ${unreadMarkTable(scope)} SET marked=NULL WHERE ${scope}=? AND account=? AND marked<=?`,key,id,through)
+  }
+  function changeReadProgress(update){
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      const result=update()
+      db.exec('COMMIT')
+      return result
+    }catch(error){
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  function setUnreadMark(scope,key,id,mid,updateProgress,result){
+    check(Number.isSafeInteger(mid)&&mid>0,'无效的消息编号')
+    const table=scope==='channel'?'messages':'private_messages'
+    return changeReadProgress(()=>{
+      check(get(`SELECT id FROM ${table} WHERE ${scope}=? AND id=? AND json_extract(extras,'$.removed') IS NOT 1`,key,mid),
+        '消息已撤回或不在此会话中',404)
+      run(`INSERT INTO ${unreadMarkTable(scope)} VALUES(?,?,?,1)
+        ON CONFLICT(${scope},account) DO UPDATE SET marked=excluded.marked,readVersion=readVersion+1`,key,id,mid)
+      updateProgress()
+      return result()
+    })
+  }
+  function markChannelUnread(key,id,mid){
+    return setUnreadMark('channel',key,id,mid,()=>{
+      run(`INSERT INTO channel_reads(channel,account,through) VALUES(?,?,?)
+        ON CONFLICT(channel,account) DO UPDATE SET through=excluded.through`,key,id,mid-1)
+    },()=>({through:mid-1,...unreadCounts(profile(id).login,key,mid-1,id)}))
   }
   function pinCount(key){
     return get("SELECT count(*) AS n FROM messages WHERE channel=? AND json_extract(extras,'$.pinned')=1",key).n
@@ -475,10 +538,17 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function readThrough(key,id){
     return get('SELECT through FROM channel_reads WHERE channel=? AND account=?',key,id)?.through||0
   }
-  function markRead(key,id,through){
-    if(!key||!id||!Number.isSafeInteger(through))return false
-    return !!run(`INSERT INTO channel_reads SELECT channel,?,id FROM messages WHERE channel=? AND id=?
-      ON CONFLICT(channel,account) DO UPDATE SET through=max(through,excluded.through)`,id,key,through).changes
+  function markRead(key,id,through,readVersion=0){
+    if(!key||!id||!Number.isSafeInteger(through))return 400
+    return changeReadProgress(()=>{
+      const mark=unreadMark('channel',key,id)
+      if(mark.readVersion!==readVersion)return 409
+      const changed=run(`INSERT INTO channel_reads SELECT channel,?,id FROM messages WHERE channel=? AND id=?
+        ON CONFLICT(channel,account) DO UPDATE SET through=max(through,excluded.through)`,id,key,through).changes
+      if(!changed)return 400
+      if(mark.marked!==null&&mark.marked<=through)clearUnreadMark('channel',key,id,through)
+      return 204
+    })
   }
   function mentions(key,text){
     const names=new Set(Array.from(text.toLowerCase().matchAll(/(?<![a-z0-9_@.-])@([a-z0-9_-]{3,24})(?![a-z0-9_-])/g),m=>m[1]))
@@ -574,8 +644,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function channelPage(key,id,{before,pins,query,after,unread}){
     let page
     if(unread===true){
-      const {firstUnread}=unreadCounts(profile(id).login,key,readThrough(key,id),id)
-      page=unreadPage('channel_msg',key,firstUnread)
+      const through=readThrough(key,id)
+      const status=unreadCounts(profile(id).login,key,through,id)
+      page={...unreadPage('channel_msg',key,status.firstUnread),through,...status}
     }else if(after!==undefined)page=forwardPage('channel_msg',key,after)
     else page=history('channel_msg',key,before,pins,query)
     return {...page,pinCount:pinCount(key)}
@@ -814,6 +885,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       check(other&&other!=='owner','服主不能退出或被移除',403)
       check(op==='depart'||(target!==id&&(rank==='owner'||rank==='admin'&&other==='member')),'权限不足',403)
       run('DELETE FROM channel_reads WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
+      run('DELETE FROM channel_unread_marks WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
       run('DELETE FROM channel_mutes WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
       run('DELETE FROM members WHERE space=? AND account=?',sid,target)
       audit(sid,id,op==='kick'?'移出成员':'退出服务器','@'+profile(target).login)
@@ -914,7 +986,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     return info(id)
   }
-  return {api,channel,channelPage,messageContext,record,markRead,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
+  return {api,channel,channelPage,messageContext,record,markRead,markChannelUnread,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
     for(const s of sessions.values())clearTimeout(s.timer)
     for(const c of calls.values())clearTimeout(c.timer)
     db.close()

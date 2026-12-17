@@ -183,7 +183,7 @@ function mentionsMe(m){
   return !!m.mentions?.includes(accountState.me?.login)
 }
 function updateUnread(s){
-  const unread=s.log.filter(m=>m.mid>s.through&&!m.removed&&m.author!==accountState.me?.id)
+  const unread=s.log.filter(m=>m.mid>s.through&&!m.removed&&(m.author!==accountState.me?.id||m.mid===s.marked))
   const changed=s.unread!==unread.length
   s.unread=unread.length
   s.mentions=unread.filter(mentionsMe).length
@@ -196,10 +196,12 @@ async function readChannel(s){
   if(!through||through<=s.through||!readingChat(area))return
   s.reading=true
   try{
-    const res=await post('/read',{key:s.key,through},{signal:AbortSignal.timeout(6000)})
+    const res=await post('/read',{key:s.key,through,readVersion:area.readVersion},{signal:AbortSignal.timeout(6000)})
+    if(res.status===409){area.readBlocked=true;return}
     if(!res.ok)throw Error()
-    if(s!==current)return
+    if(s!==current||area.readVersion!==s.readVersion||area.markingUnread)return
     s.through=Math.max(s.through,through)
+    if(s.marked<=s.through)s.marked=null
     if(s.firstUnread<=s.through)s.firstUnread=null
     if(updateUnread(s))render()
     refreshRoster()
@@ -207,7 +209,8 @@ async function readChannel(s){
   finally{s.reading=false}
 }
 function readingChat(area){
-  return !!area&&!area.pinsOnly&&!area.unreadPending&&!area.unreadFailed&&!area.hasNewerUnread?.()&&dlg.open&&!document.hidden&&document.hasFocus()&&
+  return !!area&&!area.pinsOnly&&!area.unreadPending&&!area.unreadFailed&&!area.markingUnread&&!area.readBlocked&&
+    !area.hasNewerUnread?.()&&dlg.open&&!document.hidden&&document.hasFocus()&&
     document.querySelectorAll('dialog[open]').length===1&&!$('.searchChat')?.value.trim()&&
     area.scrollHeight-area.scrollTop-area.clientHeight<40
 }
@@ -259,6 +262,6 @@ function chat(){
   composer($('#panel form'))
   dlg.showModal()
   updateChatLock(current)
-  if(current.channel&&current.unread>0)$('#messages').startUnread()
+  if(current.channel)$('#messages').startUnread()
   if(!current.silenced)$('#panel input').focus()
 }

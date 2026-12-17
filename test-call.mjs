@@ -713,6 +713,15 @@ try{
     area.draw(current.log)
     return found
   })()`),['日期未知','2025年12月31日','23:59','2026年1月1日','00:01','12:34'])
+  await b(`{
+    const row=[...$('#messages').querySelectorAll('.chatRow')].find(row=>row.textContent.endsWith('page-0'))
+    window.markedChannel=row.dataset.messageId
+    row.querySelector('.messageMore').click()
+    $('.messageMenu [data-op=markUnread]').click()
+  }`)
+  await wait(()=>b("!dlg.open&&String(current.firstUnread)===markedChannel"),'channel marked by silenced reader')
+  await b("chat()")
+  await wait(()=>b("$('.unreadDivider')?.nextElementSibling.dataset.messageId===markedChannel"),'channel resumes at marked message')
   await b("dlg.close()")
   console.log('PASS: full history, scroll retention and pin outside latest 50')
   await a("manageChannel(current.channel)")
@@ -816,6 +825,16 @@ try{
   await b('loadThread()')
   assert.ok(await b("$('#thread').items.at(-1).body==='last DM'&&$('#thread').innerText.includes('<hello>')"))
   console.log('PASS: private history survives polling and incoming messages')
+  await b(`{
+    const message=$('#thread').items.find(row=>row.body==='private-0')
+    window.markedPrivate=String(message.mid)
+    $('#thread [data-message-id="'+message.mid+'"] .messageMore').click()
+    $('.messageMenu [data-op=markUnread]').click()
+  }`)
+  await wait(()=>b("!dlg.open"),'private chat closes after marking')
+  await b("openConversation(contacts[0].id)")
+  await wait(()=>b("$('.unreadDivider')?.nextElementSibling.dataset.messageId===markedPrivate"),'private chat resumes at marked message')
+  console.log('PASS: mark channel and private messages unread and reopen at the selected message')
   await a('dlg.close()')
   await a.resize(320)
   await a("$('.securityLink').click()")

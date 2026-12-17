@@ -106,6 +106,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 - 固定频道中，服主和管理员可以从「•••」置顶或取消置顶。点击聊天工具栏的「置顶」查看全部置顶消息。置顶列表独立分页，即使原消息不在最近一页也能查看。置顶跨重启保留，原文编辑会同步，只有取消置顶或撤回原消息才会移出置顶列表。
 - 点击「@成员」选择成员，也可以直接输入 @登录账号。收到提及时，消息旁会标记「@我」。频道列表和折叠分类显示未读总数，有未读提及时会带 @ 标记。提醒遵循频道通知和免打扰设置。
 - 打开固定频道聊天或私信时，会定位到第一条未读消息，并显示「以下为未读消息」。较长的未读记录可用「加载更新的消息」连续阅读，也可点「↓ 最新」直达底部。再次打开已读完的会话会直接显示最新消息。
+- 在固定频道聊天或私信的消息「•••」菜单中选择「标为未读」。聊天窗口会关闭，下次打开从选中的消息继续阅读。选中消息之前的记录视为已读。这个位置随账号保存，也可以选择自己的消息作为起点。
 - 未读进度按账号和频道保存。聊天窗口获得焦点并滚到底部后自动已读，搜索、仅看置顶时不会清除未读。自己的消息和撤回消息不计入。首次升级和加入服务器之前的历史默认已读。普通成员只有进入受限频道后才能看到该频道的未读情况。
 - 点消息旁的「•••」可以回复、回应、编辑或撤回。每人每条消息可选一个表情，再点同一表情即可取消。仅作者可编辑和撤回。旧版频道消息没有作者账号记录，因此不能编辑或撤回。临时房间以当前连接识别作者，断线重连后不能修改之前的发言。
 - 引用随原消息更新，原文尚未加载时显示提示，加载对应历史页后显示引用内容。撤回会移除服务器上的关联附件，已下载的副本不受影响。频道消息实时同步，私信通过定期刷新同步。
@@ -143,7 +144,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ## Windows 安装版
 
-运行 `desktop\dist\Echo-Setup-0.9.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
+运行 `desktop\dist\Echo-Setup-0.10.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
 
 安装版首次启动使用独立空库，开发版账号不会自动出现。数据库位于 `%LOCALAPPDATA%\EchoSpeaking\Installed\echo.sqlite`，浏览器资料及设置也在 Installed 目录中。安装包不含开发数据库和个人设置。两个版本都使用本机端口 8792，启动另一个版本前请从托盘退出当前 Echo。
 
@@ -157,7 +158,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 0.1.0 需要先手动安装新版。右键安装版托盘图标 →「自动更新设置…」，选择本地 `desktop\dist` 或输入 HTTPS 更新目录。留空关闭自动检查。尚未设置公共更新地址。客户端启动时和每 6 小时检查一次，也可以选择「检查更新」。正在语音时跳过检查。发现新版后询问，确认后下载并校验，通过后退出、运行安装包并重新打开。若下载时进入语音则取消本轮安装，退出通话后可手动重试。
 
-发布者使用 `desktop\package.ps1 -Version 0.9.0` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
+发布者使用 `desktop\package.ps1 -Version 0.10.0` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
 
 手动更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
 
@@ -165,10 +166,10 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ```powershell
 node --test desktop/test-maintenance.mjs
-.\desktop\package.ps1 -Version 0.9.0
-.\desktop\test-installer.ps1 -Version 0.9.0
-# 若本地保留了 0.8.0 安装包及其校验文件，还可测试跨版本升级
-.\desktop\test-installer.ps1 -FromVersion 0.8.0 -Version 0.9.0
+.\desktop\package.ps1 -Version 0.10.0
+.\desktop\test-installer.ps1 -Version 0.10.0
+# 若本地保留了 0.9.0 安装包及其校验文件，还可测试跨版本升级
+.\desktop\test-installer.ps1 -FromVersion 0.9.0 -Version 0.10.0
 ```
 
 安装测试会在临时目录执行两次安装、运行桌面自检、使用独立测试库验证账号保留，然后卸载。测试会临时创建当前用户的快捷方式与卸载记录。检测到已有安装或同名快捷方式时会中止。

@@ -268,7 +268,8 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
       'x-echo-file':encodeURIComponent(JSON.stringify({filename:'测试.txt',text:'',...meta}))
     },body})
     const page=(key,options={})=>post('/history',{key,...options},cookie)
-    return {api,enter,upload,page,download:(id,key)=>post('/download',{id,key},cookie),direct:call=>post('/join',{call},cookie)}
+    const unread=(key,mid)=>post('/unread',{key,mid},cookie)
+    return {api,enter,upload,page,unread,download:(id,key)=>post('/download',{id,key},cookie),direct:call=>post('/join',{call},cookie)}
   }
   const a=client('owner'),b=client('guest')
   const alice=(await a.api({op:'register'})).me.id
@@ -471,6 +472,12 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   for(let i=0;i<52;i++)assert.equal((await post('/event',{key:joined.key,type:'chat',text:'hello'+i})).status,204)
   assert.equal((await b.download(retained.id)).status,200)
   const channelFile=await (await b.upload({key:joined.key,text:'文档'})).json()
+  assert.equal((await a.unread(joined.key,oldPin.mid)).status,403)
+  assert.equal((await b.unread(joined.key,privateMid)).status,404)
+  const savedUnread=await (await b.unread(joined.key,oldPin.mid)).json()
+  assert.equal(savedUnread.firstUnread,oldPin.mid)
+  assert.equal(savedUnread.unread,1,'the selected own message counts as unread')
+  assert.equal((await post('/read',{key:joined.key,through:oldPin.mid})).status,409)
   assert.equal((await outsider.download(channelFile.id)).status,404)
   const temp=await post('/join',{room:channel,title:'Test',name:'test'})
   assert.ok(temp.ok)
@@ -506,6 +513,10 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   assert.ok(log.events.some(e=>e.action==='修改人数上限'))
   for(const value of [access.password,announcement.body,s.invite])assert.ok(!JSON.stringify(log).includes(value))
   const {history,key,hasMore,pinCount}=await b.enter(channel)
+  const resumed=await (await b.page(key,{unread:true})).json()
+  assert.equal(resumed.firstUnread,oldPin.mid)
+  assert.equal(resumed.readVersion,savedUnread.readVersion)
+  assert.equal((await post('/read',{key,through:history.at(-1).mid,readVersion:resumed.readVersion})).status,204)
   assert.equal((await (await b.page(key,{unread:true})).json()).firstUnread,null)
   assert.equal((await b.page(key,{around:privateMid})).status,404)
   assert.equal(hasMore,true)
@@ -601,6 +612,14 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   assert.equal(privateAfter.messages.at(-1).body,'保留这句私信')
   assert.equal(privateAfter.messages.at(-1).fileRemoved,1)
   assert.equal((await b.download(disposable.id)).status,404)
+  const bookmark={...ab,action:'markUnread',mid:privateAfter.messages.at(-1).mid}
+  const markedPrivate=await a.api(bookmark)
+  assert.equal(markedPrivate.firstUnread,bookmark.mid)
+  assert.equal(markedPrivate.unread,1)
+  assert.equal((await a.api({...ab,action:'read',through:bookmark.mid})).stale,true)
+  assert.equal((await a.api({...ab,action:'thread',unread:true})).firstUnread,bookmark.mid)
+  const review=await a.api({...ab,action:'read',through:bookmark.mid,readVersion:markedPrivate.readVersion})
+  assert.equal(review.firstUnread,null)
   const otherSession=await a.enter(channel)
   const change={mid:history[0].mid,operation:'edit',text:'after restart'}
   assert.equal((await post('/change',{...change,key:otherSession.key})).status,403)

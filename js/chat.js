@@ -161,7 +161,7 @@ function historyControls(area,tools,target,room){
   latest.hidden=true
   latest.onclick=()=>{
     area.cancelPage()
-    area.unreadPending=area.unreadFailed=area.jumpOnDraw=false
+    area.unreadFailed=area.jumpOnDraw=false
     area.unreadWindow=null
     area.draw()
     area.scrollTop=area.scrollHeight
@@ -181,7 +181,7 @@ function historyControls(area,tools,target,room){
   },{once:true})
   area.resetPins=()=>{
     sequence++
-    failed=loading=area.unreadPending=false
+    failed=loading=false
     area.pinRows=room.log.filter(m=>m.pinned)
     area.morePins=area.pinRows.length<room.pinCount
     if(area.pinsOnly&&area.morePins){
@@ -210,21 +210,23 @@ function historyControls(area,tools,target,room){
     throw Error()
   }
   function showUnread(page){
+    area.readVersion=page.readVersion
+    area.readBlocked=false
     area.unreadBoundary=page.firstUnread
     area.jumpOnDraw=!!page.firstUnread
     if(page.hasNewer)area.unreadWindow=page
+    if(!target&&(page.readVersion>room.readVersion||page.readVersion===room.readVersion&&page.through>=room.through)){
+      const changed=room.unread!==page.unread||room.mentions!==page.mentions
+      const {through,unread,mentions,firstUnread,readVersion,marked}=page
+      Object.assign(room,{through,unread,mentions,firstUnread,readVersion,marked})
+      if(changed)render()
+    }
     area.draw()
-    if(!page.firstUnread)area.scrollTop=area.scrollHeight
+    if(!page.firstUnread&&!area.pinsOnly&&!tools.querySelector('.searchChat').value.trim())area.scrollTop=area.scrollHeight
   }
   area.startUnread=async()=>{
     if(!valid()||area.unreadPending)return
-    if(!target&&!area.unreadFailed&&room.firstUnread>room.through&&
-      room.log.some(message=>message.mid===room.firstUnread&&!message.removed)){
-      showUnread({firstUnread:room.firstUnread})
-      return
-    }
-    const ticket=++sequence
-    const active=()=>ticket===sequence&&valid()
+    const active=valid
     area.unreadPending=true
     area.unreadFailed=false
     area.draw()
@@ -241,7 +243,7 @@ function historyControls(area,tools,target,room){
     }
   }
   async function load(newer=false){
-    if(loading||area.unreadPending||!valid())return
+    if(loading||area.unreadPending&&!area.pinsOnly||!valid())return
     const pinned=!!area.pinsOnly,ticket=++sequence
     const window=pinned?null:area.unreadWindow
     const rows=pinned?area.pinRows:window?window.messages:area.items
@@ -290,7 +292,7 @@ function historyControls(area,tools,target,room){
   }
   area.loadOlder=()=>load()
   area.loadNewer=()=>load(true)
-  area.cancelPage=()=>{sequence++;loading=failed=area.unreadPending=false}
+  area.cancelPage=()=>{sequence++;loading=failed=false}
   area.refreshUnreadWindow=async()=>{
     const window=area.unreadWindow,version=area.threadVersion
     if(!target||!window||loading||window.refreshing||window.version===version||version===undefined)return
@@ -524,10 +526,11 @@ function messageTools(area,form,tools,target,room){
     pins.onclick=()=>{
       if(!area.pinsOnly)area.previousTop=area.scrollTop
       area.pinsOnly=!area.pinsOnly
+      const jumping=area.jumpOnDraw
       area.resetPins()
       area.refreshSearch()
       area.draw()
-      area.scrollTop=area.pinsOnly?area.scrollHeight:area.previousTop
+      if(area.pinsOnly||!jumping)area.scrollTop=area.pinsOnly?area.scrollHeight:area.previousTop
     }
     actions.querySelector('.mentionPick').onclick=()=>{
       const box=document.createElement('dialog')
@@ -581,7 +584,7 @@ function messageTools(area,form,tools,target,room){
     if(unreadBoundary&&rows.some(message=>message.mid===unreadBoundary&&message.removed)){
       unreadBoundary=rows.find(message=>message.mid>unreadBoundary&&!message.removed&&message.author!==actor)?.mid
     }
-    const content=renderChatRows(rows,{target,actor,lookup,actions:target||!room.silenced,contextLinks:!!query||area.pinsOnly,unreadBoundary})
+    const content=renderChatRows(rows,{target,actor,lookup,actions:persistent||!room.silenced,contextLinks:!!query||area.pinsOnly,unreadBoundary})
     const footer=timeline?area.unreadFooter?.()||'':''
     area.innerHTML=header+(content||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))+footer
     if(timeline&&area.jumpOnDraw){
@@ -604,20 +607,59 @@ function messageTools(area,form,tools,target,room){
     if(!btn||input.disabled)return
     const m=area.visibleRows.find(v=>String(v.mid)===btn.dataset.mid)
     if(!m)return
+    const canRespond=target||!room.silenced
     const box=document.createElement('dialog')
     box.className='messageMenu'
     box.setAttribute('aria-label','消息操作')
-    box.innerHTML='<h3>消息操作</h3><p></p><div class="line"></div><button data-op="reply">回复</button>'+
-      (pins&&['owner','admin'].includes(activeSpace().role)?'<button data-op="pin">'+(m.pinned?'取消置顶':'置顶')+'</button>':'')+
-      (actor&&m.author===actor?'<button data-op="edit">编辑</button><button data-op="remove">撤回</button>':'')+
+    box.innerHTML='<h3>消息操作</h3><p></p><div class="line"></div>'+
+      (canRespond?'<button data-op="reply">回复</button>':'')+
+      (persistent?'<button data-op="markUnread">标为未读</button>':'')+
+      (canRespond&&pins&&['owner','admin'].includes(activeSpace().role)?'<button data-op="pin">'+(m.pinned?'取消置顶':'置顶')+'</button>':'')+
+      (canRespond&&actor&&m.author===actor?'<button data-op="edit">编辑</button><button data-op="remove">撤回</button>':'')+
       '<button data-op="cancel">取消</button><small role="alert"></small>'
     box.querySelector('p').textContent=messageSummary(m)
-    for(const emoji of ['👍','❤️','😂','🎉']){
+    for(const emoji of canRespond?['👍','❤️','😂','🎉']:[]){
       const b=document.createElement('button')
       b.textContent=emoji
       b.dataset.op='react'
       b.setAttribute('aria-pressed',String(m.reactions?.[actor]===emoji))
       box.querySelector('.line').append(b)
+    }
+    async function markUnread(){
+      if(box.busy||!area.isConnected||!dlg.open)return
+      box.busy=area.markingUnread=true
+      const control=box.querySelector('[data-op=markUnread]')
+      control.disabled=true
+      try{
+        let status
+        if(target){
+          status=await socialRequest({action:'markUnread',target,mid:m.mid})
+          const contact=contacts.find(person=>person.id===target)
+          if(contact){contact.unread=status.unread;updateBadge()}
+        }else{
+          const res=await post('/unread',{key:room.key,mid:m.mid},{signal:AbortSignal.timeout(10000)})
+          if(!res.ok)throw Error(await res.text()||'无法标为未读')
+          status=await res.json()
+          if(room===current&&status.readVersion>=room.readVersion){
+            Object.assign(room,status)
+            render()
+          }
+        }
+        if(area.isConnected&&dlg.open){
+          dlg.close()
+          box.close()
+          const toast=$('#alertToast')
+          toast.textContent='已标为未读，下次打开时从这里继续'
+          toast.hidden=false
+          clearTimeout(toastTimer)
+          toastTimer=setTimeout(()=>{toast.hidden=true},3500)
+        }
+      }catch(error){
+        box.querySelector('[role=alert]').textContent=error.message
+      }finally{
+        box.busy=area.markingUnread=false
+        control.disabled=false
+      }
     }
     async function change(operation,fields={}){
       if(box.busy||!area.isConnected||!dlg.open)return
@@ -637,6 +679,8 @@ function messageTools(area,form,tools,target,room){
     }
     box.onclick=e=>{
       const op=e.target.dataset.op
+      if(box.busy)return
+      if(op==='markUnread')return markUnread()
       if(op==='cancel')box.close()
       if(op==='reply'){box.close();reply(m.mid);input.focus()}
       if(op==='pin')change(op,{pinned:!m.pinned})

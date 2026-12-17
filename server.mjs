@@ -298,7 +298,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         sessions.set(key,member)
         return
       }
-      if(!['/event','/change','/read','/history'].includes(req.url))return end(404)
+      if(!['/event','/change','/read','/history','/unread'].includes(req.url))return end(404)
       const member=sessions.get(data.key)
       if(!member)return end(req.url==='/event'&&data.type==='leave'?204:401)
       const {user,peers,broadcast}=member
@@ -316,7 +316,15 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           return end(200,JSON.stringify(page))
         }catch(e){return end(e.status||500,e.status?e.message:'读取消息失败')}
       }
-      if(req.url==='/read')return end(accounts.markRead(member.channel,member.account,data.through)?204:400)
+      if(req.url==='/read')return end(accounts.markRead(member.channel,member.account,data.through,data.readVersion))
+      if(req.url==='/unread'){
+        if(!member.channel||!member.device||member.device!==accounts.device(req))return end(403)
+        try{
+          const updated=accounts.markChannelUnread(member.channel,member.account,data.mid)
+          res.setHeader('Content-Type','application/json')
+          return end(200,JSON.stringify(updated))
+        }catch(error){return end(error.status||500,error.status?error.message:'无法标为未读')}
+      }
       if(user.silenced&&(req.url==='/change'||type==='chat'||type==='mute'&&!muted||type==='signal'&&signal?.screen===true))return end(403,'已被频道禁言')
       if(req.url==='/change'){
         if(member.direct)return end(403)

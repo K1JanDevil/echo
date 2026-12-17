@@ -88,12 +88,14 @@ async function refreshRoster(){
       return
     }
     const here=channels.find(c=>c.id===current?.channel)
-    if(here&&here.through>=current.through){
+    if(here&&(here.readVersion>current.readVersion||here.readVersion===current.readVersion&&here.through>=current.through)){
       const changed=current.unread!==here.unread||current.mentions!==here.mentions
       current.through=here.through
       current.unread=here.unread
       current.mentions=here.mentions
       current.firstUnread=here.firstUnread
+      current.readVersion=here.readVersion
+      current.marked=here.marked
       if(changed)render()
     }
     for(const channel of channels){
