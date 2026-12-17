@@ -249,7 +249,10 @@ async function loadThread(text,reply){
     const bottom=!area.dataset.last||text||area.scrollHeight-area.scrollTop-area.clientHeight<35
     area.dataset.last=last
     area.draw(messages)
-    if(edited)area.refreshSearch()
+    if(edited){
+      area.refreshSearch()
+      area.dispatchEvent(new CustomEvent('historyChange'))
+    }
     if(bottom&&!$('.searchChat')?.value.trim())area.scrollTop=area.scrollHeight
   }
   $('#socialError').textContent=''

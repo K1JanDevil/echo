@@ -309,7 +309,9 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         if(!member.channel||!member.device||member.device!==accounts.device(req))return end(403)
         if(data.pins!==undefined&&typeof data.pins!=='boolean')return end(400)
         try{
-          const page=accounts.channelPage(member.channel,data.before,data.pins,data.query)
+          const page=data.around===undefined
+            ?accounts.channelPage(member.channel,data.before,data.pins,data.query)
+            :{messages:accounts.messageContext('channel_msg',member.channel,data.around)}
           res.setHeader('Content-Type','application/json')
           return end(200,JSON.stringify(page))
         }catch(e){return end(e.status||500,e.status?e.message:'读取消息失败')}

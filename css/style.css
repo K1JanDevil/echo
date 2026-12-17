@@ -209,6 +209,14 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 .messageMore{float:right;padding:3px 7px;color:var(--sub);font-size:12px;letter-spacing:1px}
 .quote,.vote,.replyDraft{background:var(--surface-2);border-radius:8px;padding:5px 9px;margin:5px 0;color:var(--sub);font-size:12px}
 .quote,.replyDraft{border-left:3px solid var(--accent);overflow-wrap:anywhere}
+button.quote{display:block;max-width:100%;text-align:left;white-space:normal}
+.contextLink{display:block;color:var(--accent-ink);font-size:12px;margin-top:4px;padding:4px 6px}
+.contextViewer{width:min(570px,94vw)}
+.contextMessages{max-height:64dvh;min-height:90px;overflow:auto;overflow-wrap:anywhere;padding:4px}
+.contextMessages:has(.bubble){display:flex;flex-direction:column;gap:6px}
+.contextMessages .bubble{flex:none}
+.contextStatus:empty{display:none}
+.contextMessages .focusMessage{outline:2px solid var(--accent);outline-offset:1px;border-radius:8px}
 .vote{display:inline-block;margin-right:4px;border:1px solid var(--line)}
 .replyDraft button{margin-left:auto;padding:4px}
 .messageMenu p{overflow-wrap:anywhere;color:var(--sub)}

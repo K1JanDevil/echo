@@ -13,7 +13,7 @@ function attachmentCard(file){
 }
 async function openFile(btn){
   const {id,name,mime}=btn.dataset
-  const area=btn.closest('#messages,#thread')
+  const area=btn.closest('#messages,#thread,.contextMessages')
   if(mime.startsWith('image/'))return openPhotoGallery(area,id)
   const label=btn.querySelector('small'),old=label.textContent
   btn.disabled=true
@@ -137,14 +137,14 @@ function openPhotoGallery(area,id){
   showChildDialog(viewer,()=>{
     clearImage()
     area.removeEventListener('fileRemoved',remove)
-  })
+  },area.closest('dialog'))
   show(index)
 }
-function showChildDialog(box,cleanup){
+function showChildDialog(box,cleanup,parent=dlg){
   const close=()=>box.close()
-  if(dlg.open)dlg.addEventListener('close',close)
+  if(parent.open)parent.addEventListener('close',close)
   box.onclose=()=>{
-    dlg.removeEventListener('close',close)
+    parent.removeEventListener('close',close)
     box.remove()
     cleanup?.()
   }
@@ -255,6 +255,113 @@ function messageTimestamp(created){
     aria-label="${esc(full)}">${messageClock.format(date)}</time>`}
 }
 
+function messageSummary(message){
+  if(!message)return '查看原消息'
+  if(message.removed)return '消息已撤回'
+  const text=message.body||message.text||message.file?.filename||(message.fileRemoved?'附件已移除':'原消息')
+  return (message.name?message.name+' · ':'')+text.slice(0,70)
+}
+
+function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=false,highlight}){
+  let previousDay
+  return rows.map(message=>{
+    const {mid,created}=message
+    const {day,time}=messageTimestamp(created)
+    const separator=day===previousDay?'':`<div class="chatDate"><span>${esc(day)}</span></div>`
+    previousDay=day
+    const className=target?'bubble'+(message.sender===actor?' own':''):'chatRow'
+    const focus=highlight===mid&&mid!==undefined?' focusMessage':''
+    let body='<span class="muted">消息已撤回</span>'
+    if(!message.removed){
+      const quote=message.reply?`<button type="button" class="quote" data-context="${esc(message.reply)}"
+        aria-label="查看引用：${esc(messageSummary(lookup(message.reply)))}">${esc(messageSummary(lookup(message.reply)))}</button>`:''
+      const more=mid&&actions?`<button class="messageMore" aria-label="消息操作" data-mid="${esc(mid)}">•••</button>`:''
+      const votes=Object.values(message.reactions||{})
+      const badges=[...new Set(votes)].map(v=>'<span class="vote">'+esc(v)+' '+votes.filter(x=>x===v).length+'</span>').join('')
+      const tags=(message.pinned?'<small class="msgTag">置顶</small>':'')+(mentionsMe(message)?'<small class="msgTag">@我</small>':'')
+      const attachment=message.fileRemoved?'<div class="muted attachmentRemoved">附件已移除</div>':attachmentCard(message.file)
+      body=more+tags+quote+esc(message.body??message.text??'')+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
+    }
+    if(mid&&contextLinks)body+=`<button type="button" class="contextLink" data-context="${esc(mid)}">查看上下文</button>`
+    const meta=target?'':`<div class="chatMeta"><b>${esc(message.name)}</b>${time}</div>`
+    return separator+`<div class="${className}${focus}" data-message-id="${esc(mid??'')}"${focus?' tabindex="-1"':''}>${meta}${body}${target?time:''}</div>`
+  }).join('')
+}
+
+function openMessageContext(source,button,target,room,actor){
+  const box=document.createElement('dialog')
+  box.className='contextViewer'
+  box.setAttribute('aria-label','消息上下文')
+  box.innerHTML='<div class="line"><h3>消息上下文</h3><button class="push" type="button">返回聊天</button></div>'+
+    '<div class="contextMessages"></div><p role="status" class="contextStatus"></p>'
+  const area=box.querySelector('.contextMessages'),status=box.querySelector('[role=status]')
+  const sourceTop=source.scrollTop
+  let requested,sequence=0,loading=false
+
+  async function load(mid,center=true){
+    requested=mid
+    const request=++sequence
+    const active=()=>box.open&&source.isConnected&&dlg.open&&request===sequence
+    const top=area.scrollTop
+    loading=true
+    status.textContent='正在读取消息…'
+    try{
+      let messages
+      if(target){
+        ({messages}=await socialRequest({action:'context',target,mid:Number(mid)}))
+      }else if(room.channel){
+        const response=await post('/history',{key:room.key,around:Number(mid)},{signal:AbortSignal.timeout(10000)})
+        if(!response.ok)throw Error(await response.text()||'无法读取消息')
+        const page=await response.json()
+        messages=page.messages
+      }else{
+        const index=room.log.findIndex(message=>message.mid===mid)
+        if(index<0)throw Error('原消息已不在本次通话记录中')
+        messages=room.log.slice(Math.max(0,index-20),index+21)
+      }
+      if(!active())return
+      const highlight=messages.find(message=>String(message.mid)===mid)?.mid
+      if(highlight===undefined)throw Error('找不到这条消息')
+      for(const old of area.visibleRows||[]){
+        if(old.file&&messages.some(message=>message.mid===old.mid&&!message.file)){
+          area.dispatchEvent(new CustomEvent('fileRemoved',{detail:old.file.id}))
+        }
+      }
+      area.visibleRows=messages
+      area.innerHTML=renderChatRows(messages,{target,actor,lookup:id=>messages.find(message=>message.mid===id),highlight})
+      status.textContent=''
+      const focused=area.querySelector('.focusMessage')
+      const offset=focused.getBoundingClientRect().top-area.getBoundingClientRect().top+area.scrollTop
+      area.scrollTop=center?offset-(area.clientHeight-focused.offsetHeight)/2:top
+      if(center)focused.focus({preventScroll:true})
+    }catch(error){
+      if(!active())return
+      area.visibleRows=[]
+      area.replaceChildren()
+      status.textContent=error.message
+    }finally{
+      if(request===sequence)loading=false
+    }
+  }
+  const refresh=event=>{
+    if(!requested)return
+    if(loading||event.detail===null||area.visibleRows?.some(message=>message.mid===event.detail))load(requested,false)
+  }
+  box.querySelector('button').onclick=()=>box.close()
+  area.onclick=event=>{
+    const quote=event.target.closest('[data-context]')
+    if(quote)load(quote.dataset.context)
+  }
+  source.addEventListener('historyChange',refresh)
+  showChildDialog(box,()=>{
+    source.removeEventListener('historyChange',refresh)
+    if(!source.isConnected||!dlg.open)return
+    source.scrollTop=sourceTop
+    if(button.isConnected)button.focus({preventScroll:true})
+  })
+  load(button.dataset.context)
+}
+
 function messageTools(area,form,tools,target,room){
   const actor=target||room.channel?accountState.me?.id:room.id
   const input=form.querySelector('input')
@@ -315,12 +422,11 @@ function messageTools(area,form,tools,target,room){
   preview.hidden=true
   preview.innerHTML='<small></small><button type="button" aria-label="取消回复">×</button>'
   form.before(preview)
-  const summary=m=>!m?'原消息未加载或已失效':m.removed?'消息已撤回':(m.name?m.name+' · ':'')+(m.body||m.text||m.file?.filename||'').slice(0,70)
   const lookup=id=>area.items?.find(m=>m.mid===id)||area.pinRows?.find(m=>m.mid===id)||results.find(m=>m.mid===id)
   function reply(id){
     form.replyId=id
     preview.hidden=!id
-    preview.firstChild.textContent=id?'回复 · '+summary(lookup(id)):''
+    preview.firstChild.textContent=id?'回复 · '+messageSummary(lookup(id)):''
   }
   preview.lastChild.onclick=()=>reply()
   tools.querySelector('.findChat').onclick=()=>{
@@ -390,26 +496,12 @@ function messageTools(area,form,tools,target,room){
       const label=searching?'正在搜索…':searchError?'搜索失败，点击重试':moreResults?'加载更早的搜索结果':''
       header=label?'<button class="loadHistory" data-search type="button" '+(searching?'disabled':'')+'>'+label+'</button>':''
     }else header=area.pageHeader?.()||''
-    let previousDay
-    area.innerHTML=header+ (rows.map(m=>{
-      const {day,time}=messageTimestamp(m.created)
-      const separator=day===previousDay?'':`<div class="chatDate"><span>${esc(day)}</span></div>`
-      previousDay=day
-      let body='<span class="muted">消息已撤回</span>'
-      if(!m.removed){
-        const quote=m.reply?'<div class="quote">'+esc(summary(lookup(m.reply)))+'</div>':''
-        const more=m.mid&&(target||!room.silenced)?'<button class="messageMore" aria-label="消息操作" data-mid="'+m.mid+'">•••</button>':''
-        const votes=Object.values(m.reactions||{})
-        const badges=[...new Set(votes)].map(v=>'<span class="vote">'+esc(v)+' '+votes.filter(x=>x===v).length+'</span>').join('')
-        const tags=(m.pinned?'<small class="msgTag">置顶</small>':'')+(mentionsMe(m)?'<small class="msgTag">@我</small>':'')
-        const attachment=m.fileRemoved?'<div class="muted attachmentRemoved">附件已移除</div>':attachmentCard(m.file)
-        body=more+tags+quote+esc(m.body??m.text??'')+(m.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
-      }
-      if(target)return separator+'<div class="bubble'+(m.sender===actor?' own':'')+'">'+body+time+'</div>'
-      return separator+`<div class="chatRow"><div class="chatMeta"><b>${esc(m.name)}</b>${time}</div>${body}</div>`
-    }).join('')||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
+    const content=renderChatRows(rows,{target,actor,lookup,actions:target||!room.silenced,contextLinks:!!query||area.pinsOnly})
+    area.innerHTML=header+(content||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))
   }
   area.onclick=e=>{
+    const context=e.target.closest('[data-context]')
+    if(context)return openMessageContext(area,context,target,room,actor)
     if(e.target.closest('[data-search]'))return findHistory(moreResults)
     if(e.target.closest('.loadHistory'))return area.loadOlder()
     const btn=e.target.closest('.messageMore')
@@ -423,7 +515,7 @@ function messageTools(area,form,tools,target,room){
       (pins&&['owner','admin'].includes(activeSpace().role)?'<button data-op="pin">'+(m.pinned?'取消置顶':'置顶')+'</button>':'')+
       (actor&&m.author===actor?'<button data-op="edit">编辑</button><button data-op="remove">撤回</button>':'')+
       '<button data-op="cancel">取消</button><small role="alert"></small>'
-    box.querySelector('p').textContent=summary(m)
+    box.querySelector('p').textContent=messageSummary(m)
     for(const emoji of ['👍','❤️','😂','🎉']){
       const b=document.createElement('button')
       b.textContent=emoji

@@ -277,6 +277,8 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         }else if(action==='read'){
           check(Number.isSafeInteger(data.through))
           run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
+        }else if(action==='context'){
+          return {messages:messageContext('private_msg',pair,data.mid)}
         }else check(action==='thread')
         const reading=action==='thread'
         return {...history('private_msg',pair,reading?data.before:undefined,false,reading?data.query:undefined),
@@ -505,8 +507,6 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function history(column,key,before=Number.MAX_SAFE_INTEGER,pins=false,search){
     check(Number.isSafeInteger(before)&&before>0,'无效的分页位置')
     const channel=column==='channel_msg',limit=channel?50:100
-    const table=channel?'messages':'private_messages'
-    const columns=channel?'m.id,m.extras,m.nick AS name,m.body AS text':'m.id,m.extras,m.sender,m.body,m.created'
     const scope=channel?'m.channel':'m.pair'
     const filters=[scope+'=?','m.id<?']
     const params=[key,before]
@@ -518,16 +518,34 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         `(instr(echo_fold(m.body),?)>0 OR instr(echo_fold(a.filename),?)>0 OR instr(echo_fold(${name}),?)>0)`)
       params.push(term,term,term)
     }
-    const messages=all(`SELECT m.*,a.id AS fid,a.filename,a.mime,length(a.bytes) AS size
-      FROM (SELECT ${columns} FROM ${table} m
-        ${search===undefined?'':`LEFT JOIN attachments a ON a.${column}=m.id`}
-        WHERE ${filters.join(' AND ')} ORDER BY m.id DESC LIMIT ?) m
-      LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,...params,limit+1)
-      .map(({fid,filename,mime,size,extras,...m})=>({...m,mid:m.id,author:m.sender,...JSON.parse(extras),
-        ...(fid?{file:{id:fid,filename,mime,size}}:{})}))
+    const messages=messageRows(column,filters,params,limit+1,{search:search!==undefined})
     const hasMore=messages.length>limit
     if(hasMore)messages.shift()
     return {messages,hasMore}
+  }
+  function messageRows(column,filters,params,limit,{search=false,newer=false}={}){
+    const channel=column==='channel_msg'
+    const table=channel?'messages':'private_messages'
+    const columns=channel?'m.id,m.extras,m.nick AS name,m.body AS text':'m.id,m.extras,m.sender,m.body,m.created'
+    return all(`SELECT m.*,a.id AS fid,a.filename,a.mime,length(a.bytes) AS size
+      FROM (SELECT ${columns} FROM ${table} m
+        ${search?`LEFT JOIN attachments a ON a.${column}=m.id`:''}
+        WHERE ${filters.join(' AND ')} ORDER BY m.id ${newer?'ASC':'DESC'} LIMIT ?) m
+      LEFT JOIN attachments a ON a.${column}=m.id ORDER BY m.id`,...params,limit)
+      .map(({fid,filename,mime,size,extras,...m})=>({...m,mid:m.id,author:m.sender,...JSON.parse(extras),
+        ...(fid?{file:{id:fid,filename,mime,size}}:{})}))
+  }
+  function messageContext(column,key,mid){
+    check(Number.isSafeInteger(mid)&&mid>0,'无效的消息编号')
+    const channel=column==='channel_msg'
+    const table=channel?'messages':'private_messages'
+    const scope=channel?'channel':'pair'
+    check(reference(table,scope,key,mid),'找不到这条消息',404)
+    const filters=['m.'+scope+'=?']
+    return [
+      ...messageRows(column,[...filters,'m.id<=?'],[key,mid],21),
+      ...messageRows(column,[...filters,'m.id>?'],[key,mid],20,{newer:true})
+    ]
   }
   function channelPage(key,before,pins,query){
     return {...history('channel_msg',key,before,pins,query),pinCount:pinCount(key)}
@@ -866,7 +884,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     return info(id)
   }
-  return {api,channel,channelPage,record,markRead,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
+  return {api,channel,channelPage,messageContext,record,markRead,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
     for(const s of sessions.values())clearTimeout(s.timer)
     for(const c of calls.values())clearTimeout(c.timer)
     db.close()

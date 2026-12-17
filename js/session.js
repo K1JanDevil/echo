@@ -317,6 +317,7 @@ function receive(s,event){
     }
     if(area){
       area.dispatchEvent(new CustomEvent('fileRemoved',{detail:event.fileId}))
+      area.dispatchEvent(new CustomEvent('historyChange',{detail:event.mid}))
       area.refreshSearch(event.mid)
       messages()
     }
@@ -345,6 +346,7 @@ function receive(s,event){
     if(m)Object.assign(m,patch)
     if(pin)Object.assign(pin,patch)
     if(area){
+      area.dispatchEvent(new CustomEvent('historyChange',{detail:event.mid}))
       if(changedPins)area.resetPins()
       area.refreshSearch(event.mid)
       messages()
