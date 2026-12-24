@@ -108,7 +108,7 @@ function render(closeMenu=false){
   const roomType=s.direct?'好友通话':s.channel?activeSpace().label:'临时房间'
   const cards=[{user:{silenced:s.silenced,name:s.name+'（我）',color:s.color,photo:s.photo,muted:muted||sound.ptt&&!s.holding}},...peers]
   $('nav').innerHTML=['频道视图','专注模式'].map((v,i)=>`<button class="${mode===i?'on':''}" onclick="mode=${i};render(true)">${v}</button>`).join('')
-  $('#hint').textContent=(sound.ptt?(muted?'麦克风关闭':s.holding?'正在发言':'按住 '+prefs.pttKey+' 发言'):'点对点语音')+' · '+peers.filter(p=>p.pc.connectionState==='connected').length+' / '+peers.length+' 位成员已连通'
+  $('#hint').textContent=(sound.ptt?(muted?'麦克风关闭':s.holding?'正在发言':talkHint()+'发言'):'点对点语音')+' · '+peers.filter(p=>p.pc.connectionState==='connected').length+' / '+peers.length+' 位成员已连通'
   const menuOpen=!closeMenu&&main.classList.contains('open')
   const search=$('#findChannel')
   const selection=search&&document.activeElement===search?[search.selectionStart,search.selectionEnd]:null
@@ -123,7 +123,7 @@ function render(closeMenu=false){
     ${canInvite?'<button onclick="invite()">'+icon('add')+'邀请朋友</button>':''}
     <button onclick="chat()">${icon('chat')}${s.direct?'好友私聊':'房间聊天'}</button>
     <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
-    <div class="me line">${avatar(s.name,s.color??0,s.photo)}<div>${esc(s.name)}<br><small>${muted?'已静音':sound.ptt?(s.holding?'正在发言':'按住 '+prefs.pttKey+' 发言'):'麦克风已打开'}</small></div></div></aside>
+    <div class="me line">${avatar(s.name,s.color??0,s.photo)}<div>${esc(s.name)}<br><small>${muted?'已静音':sound.ptt?(s.holding?'正在发言':talkHint()+'发言'):'麦克风已打开'}</small></div></div></aside>
     <section><div class="top line">${button('menu','菜单',"main.classList.add('open')",'menu')}<b>${mode===1?esc(s.title):'语音空间'}</b>
     <button class="push green" title="通话质量" onclick="networkInfo()" style="white-space:nowrap">● 网络</button>${canInvite?button('add','邀请朋友','invite()'):''}${button('chat','聊天','chat()')}${s.unread?'<span class="unreadCount" aria-label="'+s.unread+' 条未读消息">'+s.unread+'</span>':''}</div>
     <div id="notice" role="status"></div>
@@ -151,6 +151,8 @@ function render(closeMenu=false){
     }
   }
   bindPreviews(s)
+  placeTalkButton(s)
+  keepAwake()
   updateCallBar(s)
   if(selection&&$('#findChannel')&&!closeMenu){
     $('#findChannel').focus({preventScroll:true})
@@ -175,6 +177,7 @@ function invite(){
     try{await navigator.clipboard.writeText(input.value);btn.textContent='已复制'}
     catch{input.select();btn.textContent='请手动复制'}
   }
+  shareButton(input,$('#panel button'))
   dlg.showModal()
 }
 function mentionsMe(m){

@@ -130,6 +130,7 @@ function editor(op){
   $('#panel').innerHTML=`<form id="editor">${content}<p id="editorError" role="alert"></p>${['invite','people'].includes(op)?'':'<button class="primary">'+(op==='profile'?'保存':titles[op])+'</button>'}</form>`
   let photo
   const form=$('#editor')
+  if(op==='invite')shareButton($('#share'),form.querySelector('button'))
   if($('#picture')){
     const picker=$('#picture'),save=form.querySelector('.primary'),clear=$('#clearPhoto')
     const preview=$('#preview'),error=$('#editorError')

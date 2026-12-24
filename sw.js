@@ -2,8 +2,8 @@
 // Network first: online visits always get the current files; the cache is only a fallback.
 // Calls, chat and uploads are POST requests and never pass through here.
 const CACHE_PREFIX='echo-shell-'
-const CACHE=CACHE_PREFIX+'v24'
-const SHELL=['/','/css/style.css',...['account','security','channels','community','dashboard','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','main'].map(name=>'/js/'+name+'.js'),
+const CACHE=CACHE_PREFIX+'v25'
+const SHELL=['/','/css/style.css',...['account','security','channels','community','dashboard','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','web','main'].map(name=>'/js/'+name+'.js'),
   '/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png']
 
 self.addEventListener('install',event=>{
@@ -36,5 +36,13 @@ self.addEventListener('fetch',event=>{
       if(cached)return cached
       throw error
     }
+  })())
+})
+
+self.addEventListener('notificationclick',event=>{
+  event.notification.close()
+  event.waitUntil((async()=>{
+    const [open]=await self.clients.matchAll({type:'window',includeUncontrolled:true})
+    return open?open.focus():self.clients.openWindow('/')
   })())
 })

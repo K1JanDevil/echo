@@ -19,6 +19,7 @@ function clearCallBox(){
   clearTimeout(callTimer)
   clearInterval(ringTimer)
   callRevision++
+  if(pendingCall?.incoming)clearSystemNotice('call')
   pendingCall=null
   if(originalTitle)document.title=originalTitle
   originalTitle=null
@@ -39,6 +40,7 @@ function showCall(call){
     <div class="callActions"><button class="decline" onclick="callAction('end')">${incoming?'拒接':'取消呼叫'}</button>
     ${incoming?'<button class="answer" onclick="callAction(\'answer\')">接听</button>':''}</div></div>`
   callBox.showModal()
+  if(incoming&&!prefs.quiet)systemNotify(other.nick+' 邀请你语音通话','call')
   if(incoming){ring();ringTimer=setInterval(ring,3500)}
   callTimer=setTimeout(()=>{if(pendingCall?.id===call.id)callAction('end')},31000)
 }

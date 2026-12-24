@@ -1,0 +1,165 @@
+// Phone and browser features, checked in one touch-emulating Edge with real touch input and a real offline switch.
+// SHOTS=<folder> also saves screenshots.
+import {createServer} from './server.mjs'
+import {spawn} from 'node:child_process'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+
+const server=createServer([])
+// Pretends the server was updated by serving a changed worker script
+let updated=false
+const [handle]=server.listeners('request')
+server.removeAllListeners('request')
+server.on('request',(req,res)=>{
+  if(!updated||req.url!=='/sw.js')return handle.call(server,req,res)
+  res.writeHead(200,{'Content-Type':'text/javascript'}).end(readFileSync('sw.js','utf8')+'\n// next version')
+})
+await new Promise(done=>server.listen(0,'127.0.0.1',done))
+const url='http://127.0.0.1:'+server.address().port+'/'
+const profile=mkdtempSync(join(tmpdir(),'echo-web-'))
+const edge=spawn(process.env.EDGE_PATH||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',[
+  '--headless=new','--no-first-run','--disable-gpu','--disable-background-networking','--remote-debugging-port=0',
+  '--user-data-dir='+profile,'--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',
+  '--autoplay-policy=no-user-gesture-required','about:blank'],{windowsHide:true,stdio:'ignore'})
+async function wait(fn,label){
+  for(let i=0;i<100;i++){
+    try{const value=await fn();if(value)return value}catch{}
+    await delay(100)
+  }
+  throw Error('Timed out: '+label)
+}
+let socket
+try{
+  const port=await wait(()=>parseInt(readFileSync(join(profile,'DevToolsActivePort'),'utf8')),'Edge')
+  const target=await wait(async()=>(await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()).find(t=>t.type==='page'),'page')
+  socket=new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise(done=>socket.onopen=done)
+  let id=0
+  const pending=new Map(),events=[],errors=[]
+  socket.onmessage=e=>{
+    const msg=JSON.parse(e.data)
+    if(msg.method)events.push(msg)
+    if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.exception?.description)
+    pending.get(msg.id)?.(msg)
+    pending.delete(msg.id)
+  }
+  const call=(method,params={})=>new Promise((done,fail)=>{
+    pending.set(++id,msg=>msg.error?fail(Error(method+': '+msg.error.message)):done(msg.result))
+    socket.send(JSON.stringify({id,method,params}))
+  })
+  const run=async expression=>{
+    const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})
+    if(r.exceptionDetails)throw Error(expression+' '+r.exceptionDetails.exception?.description)
+    return r.result.value
+  }
+  const shot=async name=>{
+    if(process.env.SHOTS)writeFileSync(join(process.env.SHOTS,name+'.png'),Buffer.from((await call('Page.captureScreenshot')).data,'base64'))
+  }
+  await call('Runtime.enable')
+  await call('Page.enable')
+  await call('Network.enable')
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:780,deviceScaleFactor:1,mobile:true})
+  await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5})
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`
+    navigator.share=async data=>{window.shared=data}`})
+  await call('Browser.grantPermissions',{origin:url.slice(0,-1),permissions:['notifications','audioCapture','wakeLockScreen']})
+  await call('Page.navigate',{url})
+  await wait(()=>run("!!document.querySelector('.lobby')&&!!navigator.serviceWorker.controller"),'lobby and worker')
+  assert.ok(await run("$('#updateBar').hidden"),'no update notice on a first visit')
+  // Edge may offer the real prompt here too, which only proves the page is installable
+  if(await run('!!installPrompt'))console.log('PASS: Edge offers to install the page')
+
+  await run("{const p=new Event('beforeinstallprompt',{cancelable:true});p.prompt=async()=>{window.prompted=true};window.dispatchEvent(p)}")
+  assert.ok(await run("!$('#installApp').hidden"))
+  await shot('home')
+  await run("$('#installApp').click()")
+  assert.ok(await run("window.prompted&&$('#installApp').hidden"))
+  console.log('PASS: install button')
+
+  await run("{const f=$('.lobby');f.nickname.value='小林';f.requestSubmit()}")
+  await wait(()=>run('!!current?.key'),'room')
+  await wait(()=>run('!!wakeLock&&!wakeLock.released'),'wake lock')
+  console.log('PASS: screen stays awake in a room')
+
+  await run("invite();$('.shareInvite').click()")
+  assert.equal(await run('window.shared.url'),await run('location.href'))
+  await shot('invite')
+  await run('dlg.close()')
+  console.log('PASS: invite through the share sheet')
+
+  await run('sound.ptt=true;mic()')
+  await wait(()=>run("!!current.track&&!!$('#talkButton')"),'talk button')
+  assert.equal(await run('current.track.enabled'),false)
+  await run("$('#talkButton').scrollIntoView({block:'nearest'})")
+  assert.ok(await run("(()=>{const r=$('#talkButton').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()"))
+  await shot('talk-idle')
+  const point=()=>run("(()=>{const r=$('#talkButton').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()")
+  await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await point()]})
+  await wait(()=>run('current.holding&&current.track.enabled'),'talking')
+  await shot('talk-held')
+  // Drawing the room again, as happens when someone joins, must not cut the speaker off
+  await run('render()')
+  await delay(700)
+  assert.ok(await run('current.holding&&current.track.enabled'))
+  await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await wait(()=>run('!current.holding&&!current.track.enabled'),'released')
+  await run('mic()')
+  assert.ok(await run("!$('#talkButton')"))
+  await run('sound.ptt=false;render()')
+  console.log('PASS: hold to talk by touch')
+
+  // Headless pages never report hidden, so only that flag is replaced
+  await run("Object.defineProperty(document,'hidden',{configurable:true,get:()=>window.away??false})")
+  const shown=()=>run("navigator.serviceWorker.ready.then(r=>r.getNotifications()).then(n=>n.map(x=>x.tag+':'+x.body))")
+  await run("window.away=true;notifyChat('dm','小周')")
+  await delay(300)
+  assert.deepEqual(await shown(),[])
+  await run("prefs.system=true;notifyChat('dm','小周')")
+  await wait(async()=>(await shown()).join()==='message:小周 发来私信','system notification')
+  await run("showCall({id:'x',incoming:true,other:{nick:'小周',login:'zhou',color:0}})")
+  await wait(async()=>(await shown()).some(v=>v.startsWith('call:小周')),'call notification')
+  await run("clearCallBox();window.away=false;document.dispatchEvent(new Event('visibilitychange'))")
+  await wait(async()=>!(await shown()).length,'notifications cleared')
+  await run("showSettings();document.querySelectorAll('.prefTabs button')[1].click()")
+  assert.ok(await run("$('#preferences').system.checked&&dlg.scrollWidth<=dlg.clientWidth"))
+  await shot('settings')
+  await run('dlg.close()')
+  console.log('PASS: opt-in background notifications')
+
+  const previous=await run('current.id')
+  await call('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1})
+  await run('recover(current)')
+  await delay(3500)
+  assert.ok(await run("!!current&&!current.key&&navigator.onLine===false&&$('#notice').textContent.includes('恢复后自动重连')"))
+  assert.ok(await run('!wakeLock'))
+  await shot('offline')
+  await call('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1})
+  await wait(()=>run(`!!current?.key&&current.id!==${JSON.stringify(previous)}&&current.muted`),'rejoined')
+  console.log('PASS: waits for the network, then rejoins muted')
+
+  updated=true
+  await run('navigator.serviceWorker.ready.then(r=>r.update()).then(()=>true)')
+  await wait(()=>run("!$('#updateBar').hidden"),'update notice')
+  assert.ok(await run("(()=>{const r=$('#updateBar').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()"))
+  await shot('update')
+  console.log('PASS: update notice')
+
+  await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:200,y:300}]})
+  await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  call('Page.reload').catch(()=>{})
+  await wait(()=>events.some(e=>e.method==='Page.javascriptDialogOpening'&&e.params.type==='beforeunload'),'leave warning')
+  await call('Page.handleJavaScriptDialog',{accept:false})
+  assert.ok(await run('!!current?.key'))
+  await run('leave(current)')
+  assert.ok(await run('!wakeLock'))
+  console.log('PASS: warns before closing during a call')
+  assert.deepEqual(errors,[])
+}finally{
+  socket?.close()
+  edge.kill()
+  server.closeAllConnections()
+  await new Promise(done=>server.close(done))
+}

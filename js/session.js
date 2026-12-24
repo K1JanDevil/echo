@@ -81,18 +81,21 @@ function recover(s){
   leave(s,'',true)
   current={...s,key:null,peers:new Map()}
   s=current
-  const delay=2**s.attempt
+  const delay=2**s.attempt,offline=navigator.onLine===false
   document.body.classList.add('home')
   main.className=''
-  main.innerHTML=`<div class="desk"><h3>连接中断</h3><p id="notice">${delay} 秒后尝试重连 · 第 ${s.attempt+1} / 3 次</p><button class="primary" onclick="leave(current)">取消并退出</button></div>`
+  main.innerHTML=`<div class="desk"><h3>连接中断</h3><p id="notice">${offline?'网络已断开，恢复后自动重连':`${delay} 秒后尝试重连 · 第 ${s.attempt+1} / 3 次`}</p><button class="primary" onclick="leave(current)">取消并退出</button></div>`
   $('#hint').textContent='已停止共享，重连后默认静音'
-  s.timer=setTimeout(()=>{
-    if(current===s)join(s.room,s.name,s.title,s.password,s.channel,s.attempt+1)
-  },delay*1000)
+  const retry=()=>{if(current===s)join(s.room,s.name,s.title,s.password,s.channel,s.attempt+1)}
+  if(offline){
+    window.addEventListener('online',retry,{once:true})
+    s.timer=setTimeout(()=>leave(s,'网络长时间未恢复，请重新加入'),180000)
+  }else s.timer=setTimeout(retry,delay*1000)
 }
 function leave(s,message='',switching=false){
   if(!s||current!==s)return
   current=null
+  keepAwake()
   if(!switching&&!s.channel&&!s.direct)chatDrafts.delete('room:'+s.room)
   clearTimeout(s.timer)
   clearTimeout(s.stable)

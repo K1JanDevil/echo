@@ -234,7 +234,7 @@ async function audioSettings(){
     <label>背景降噪<input type="checkbox" name="noiseSuppression"></label>
     <label>回声消除<input type="checkbox" name="echoCancellation"></label>
     <label>自动增益<input type="checkbox" name="autoGainControl"></label></fieldset>
-    <label>按住 ${prefs.pttKey} 说话<input type="checkbox" name="ptt"></label>
+    <label>${touchScreen?'按键说话（按住屏幕按钮）':`按住 ${prefs.pttKey} 说话`}<input type="checkbox" name="ptt"></label>
     <small>仅在当前网页获得焦点且麦克风已开启时有效。松键或切换窗口会静音。</small>
     <p id="audioNote" class="muted" role="status"></p>
     <button class="primary" disabled>保存设置</button>
@@ -312,7 +312,7 @@ async function audioSettings(){
       syncMic(s)
       try{localStorage.setItem('echo.audio',JSON.stringify(sound))}catch{}
       dlg.close()
-      notice(s,next.ptt?'按键说话已启用，打开麦克风后按住 '+prefs.pttKey+' 发言':'')
+      notice(s,next.ptt?'按键说话已启用，打开麦克风后'+talkHint()+'发言':'')
     }catch{
       if(next.output!==previous.output)for(const output of outputs)output.setSinkId?.(previous.output).catch(()=>{})
       note.textContent='无法使用所选设备，请改用系统默认设备或检查权限。'

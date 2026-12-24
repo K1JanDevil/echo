@@ -1,5 +1,5 @@
 // App preferences, notification sounds, the settings dialog and theme
-const defaults={quiet:false,ring:true,dm:true,channel:true,tone:true,volume:45,pttKey:'V',reduce:false}
+const defaults={quiet:false,ring:true,dm:true,channel:true,tone:true,volume:45,pttKey:'V',reduce:false,system:false}
 let prefs={...defaults}
 try{
   const saved=JSON.parse(localStorage.getItem('echo.preferences'))
@@ -49,6 +49,7 @@ function notifyChat(kind,sender,mentioned=false,fixed=false,id){
   if(mentioned)text='有人在频道中提到了你'
   if(fixed&&sender)text+=' · '+sender
   showAlertToast(text,{conversation:id?kind+':'+id:''})
+  systemNotify(text)
   if(prefs.tone&&Date.now()-lastTone>1800){
     playTone(prefs.volume,[760])
     lastTone=Date.now()
@@ -166,6 +167,7 @@ function showSettings(){
       <label>外观<select name="appearance">${theme.innerHTML}</select></label>
       ${toggle('reduce','减少动画')}
       <p class="muted">设置保存在当前设备的浏览器或桌面客户端中。</p>
+      ${isIos&&!isInstalled()?'<p class="muted">安装到主屏幕：在 Safari 中点分享按钮，选「添加到主屏幕」。</p>':''}
       <button type="button" id="goAudio">语音设置与麦克风测试 ›</button>
     </div>
     <div class="prefPane" hidden>
@@ -173,6 +175,7 @@ function showSettings(){
       <small>关闭消息横幅、来电铃声和托盘提醒，保留未读数与接听界面。</small>
       ${toggle('dm','好友私信提醒')}${toggle('channel','频道消息提醒')}
       ${toggle('tone','消息提示音')}${toggle('ring','好友来电铃声')}
+      <div ${canNotify?'':'hidden'}>${toggle('system','后台时显示系统通知')}</div>
       <label>提示音量<input name="volume" type="range" value="${prefs.volume}" min="0" max="100"><output id="prefVolume"></output></label>
       <button type="button" id="tryTone">试听提示音</button>
     </div>
@@ -199,6 +202,7 @@ function showSettings(){
     if(ringtone?.state==='suspended')await ringtone.resume()
     playTone(Number(f.volume.value),[520,660])
   }
+  f.system.onchange=()=>askNotify(f.system,status)
   $('#goAudio').onclick=()=>audioSettings()
   const bindings=[...form.querySelectorAll('.binding')]
   $('#resetPrefs').onclick=()=>{
@@ -245,7 +249,6 @@ function applyTheme(){
   // Installed app: the phone's status bar takes this colour
   $('meta[name=theme-color]')?.setAttribute('content',dark?'#0c0e12':'#f3f4f7')
 }
-if('serviceWorker' in navigator&&isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{})
 try{
   const saved=localStorage.getItem('echo.theme')
   if(['auto','light','dark'].includes(saved))theme.value=saved
