@@ -149,7 +149,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ## Windows 安装版
 
-运行 `desktop\dist\Echo-Setup-0.14.2-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
+运行 `desktop\dist\Echo-Setup-0.14.3-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
 
 安装版首次启动使用独立空库，开发版账号不会自动出现。数据库位于 `%LOCALAPPDATA%\EchoSpeaking\Installed\echo.sqlite`，浏览器资料及设置也在 Installed 目录中。安装包不含开发数据库和个人设置。两个版本都使用本机端口 8792，启动另一个版本前请从托盘退出当前 Echo。
 
@@ -163,7 +163,7 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 0.1.0 需要先手动安装新版。右键安装版托盘图标 →「自动更新设置…」，选择本地 `desktop\dist` 或输入 HTTPS 更新目录。留空关闭自动检查。尚未设置公共更新地址。客户端启动时和每 6 小时检查一次，也可以选择「检查更新」。正在语音时跳过检查。发现新版后询问，确认后下载并校验，通过后退出、运行安装包并重新打开。若下载时进入语音则取消本轮安装，退出通话后可手动重试。
 
-发布者使用 `desktop\package.ps1 -Version 0.14.2` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
+发布者使用 `desktop\package.ps1 -Version 0.14.3` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
 
 手动更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
 
@@ -171,10 +171,10 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 
 ```powershell
 node --test desktop/test-maintenance.mjs
-.\desktop\package.ps1 -Version 0.14.2
-.\desktop\test-installer.ps1 -Version 0.14.2
+.\desktop\package.ps1 -Version 0.14.3
+.\desktop\test-installer.ps1 -Version 0.14.3
 # 若本地保留了 0.12.0 安装包及其校验文件，还可测试跨版本升级
-.\desktop\test-installer.ps1 -FromVersion 0.14.1 -Version 0.14.2
+.\desktop\test-installer.ps1 -FromVersion 0.14.2 -Version 0.14.3
 ```
 
 安装测试会在临时目录执行两次安装、运行桌面自检、使用独立测试库验证账号保留，然后卸载。测试会临时创建当前用户的快捷方式与卸载记录。检测到已有安装或同名快捷方式时会中止。
