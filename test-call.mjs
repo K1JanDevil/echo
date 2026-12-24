@@ -11,6 +11,7 @@ await new Promise(done=>server.listen(0,'127.0.0.1',done))
 const url='http://127.0.0.1:'+server.address().port+'/'
 const processes=[]
 const sockets=[]
+const weakNetwork=process.argv.includes('--weak-network')
 async function wait(fn,label){
   for(let i=0;i<100;i++){
     const value=await fn()
@@ -24,7 +25,8 @@ async function browser(){
   const edge=spawn(process.env.EDGE_PATH||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',[
     '--headless=new','--no-first-run','--disable-gpu','--disable-background-networking',
     '--remote-debugging-port=0','--user-data-dir='+profile,'--use-fake-device-for-media-stream',
-    '--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required',url
+    '--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required',
+    ...(weakNetwork?['--disable-features=WebRtcHideLocalIpsWithMdns']:[]),url
   ],{windowsHide:true,stdio:'ignore'})
   processes.push(edge)
   const port=await wait(()=>{try{return parseInt(readFileSync(join(profile,'DevToolsActivePort'),'utf8'))}catch{}},'Edge')
@@ -79,8 +81,12 @@ async function browser(){
   }
   return run
 }
-try{
+async function testCall(){
   const a=await browser(),b=await browser()
+  if(weakNetwork){
+    const {testWeakNetwork}=await import('./test-weak-network.mjs')
+    return testWeakNetwork(a,b,wait)
+  }
   await a(`$('#openPrefs').click();{
     const f=$('#preferences').elements
     f.appearance.value='dark';f.quiet.checked=true;f.pttKey.value='K';f.volume.value=23;f.reduce.checked=true
@@ -947,6 +953,9 @@ try{
   await wait(()=>b("!current&&!accountState.me&&!!$('.lobby')"),'session revoked')
   await submit(b,'login',{login:'Alice',pass:'another-test-password',password:'test-only-room-passcode'})
   console.log('PASS: device list, new login, password change, remote sign-out and re-login')
+}
+try{
+  await testCall()
 }finally{
   for(const socket of sockets)socket.close()
   await delay(150)

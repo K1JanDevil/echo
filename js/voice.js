@@ -6,6 +6,16 @@ try{
   for(const key in sound)if(typeof saved?.[key]===typeof sound[key])sound[key]=saved[key]
 }catch{}
 if(!['auto','24000','48000','96000'].includes(sound.bitrate))sound.bitrate='auto'
+function preferResilientVoice(transceiver){
+  if(!transceiver.setCodecPreferences)return
+  const codecs=RTCRtpReceiver.getCapabilities?.('audio')?.codecs
+  const opus=codecs?.find(codec=>codec.mimeType.toLowerCase()==='audio/opus')
+  const red=opus&&codecs.find(codec=>codec.mimeType.toLowerCase()==='audio/red'&&codec.clockRate===opus.clockRate)
+  if(!red)return
+  try{
+    transceiver.setCodecPreferences([red,opus,...codecs.filter(codec=>codec!==red&&codec!==opus)])
+  }catch{/* Keep the browser's default codec list on unsupported implementations. */}
+}
 async function applyVoiceRate(s,p){
   if(current!==s||!p.sender||p.pc.signalingState!=='stable')return
   const limit=sound.bitrate==='auto'?undefined:Number(sound.bitrate)

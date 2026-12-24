@@ -301,6 +301,7 @@ function receive(s,event){
         p.videoSender=video.sender
       }
       tx.direction='sendrecv'
+      preferResilientVoice(tx)
       p.sender=tx.sender
       if(s.track)await p.sender.replaceTrack(s.track)
       await describe(s,p)

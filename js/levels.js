@@ -14,12 +14,13 @@ function screenStats(entry,previous,frameKey){
 function adaptVoiceBuffer(p,jitter,loss){
   const receiver=p.voiceReceiver
   if(!receiver||!('jitterBufferTarget' in receiver))return
-  const unstable=jitter>=25||(jitter>=12&&loss>=.04)
+  const unstable=jitter>=25||loss>=.045
   const stable=jitter<13&&loss<.02
   p.voiceBad=unstable?(p.voiceBad||0)+1:0
   p.voiceGood=stable?(p.voiceGood||0)+1:0
   try{
-    if(p.voiceBad>=2&&receiver.jitterBufferTarget!==80)receiver.jitterBufferTarget=80
+    const target=jitter>=40||loss>=.10?120:80
+    if(p.voiceBad>=2&&(receiver.jitterBufferTarget??0)<target)receiver.jitterBufferTarget=target
     if(p.voiceGood>=4&&receiver.jitterBufferTarget!==null)receiver.jitterBufferTarget=null
   }catch{/* The browser can retain its own audio buffering. */}
 }
@@ -41,7 +42,7 @@ function measureQuality(s,p,stats,now){
     }
   }
   const rtt=pair?.currentRoundTripTime
-  p.rtt=Number.isFinite(rtt)?Math.round(rtt*1000):null
+  p.rtt=sample.rtt=Number.isFinite(rtt)?Math.round(rtt*1000):null
   const voice=sample.voice
   p.jitter=Number.isFinite(voice?.jitter)?voice.jitter*1000:null
   if(sameStats(voice,previous?.voice)){
@@ -63,6 +64,7 @@ function measureQuality(s,p,stats,now){
   adaptScreenQuality(s,p,{
     capacity:pair?.availableOutgoingBitrate,
     voiceLoss,
+    latencySpike:p.rtt!=null&&previous?.rtt!=null&&p.rtt-previous.rtt>=150,
     limited:sample.outbound?.qualityLimitationReason==='bandwidth',
     bitrate:p.outgoingScreen?.bitrate
   })
@@ -82,7 +84,7 @@ async function levels(s){
       const stats=await p.pc.getStats()
       if(s!==current||s.peers.get(p.user.id)!==p)return
       const now=performance.now()
-      if(!p.qualitySample||now-p.qualitySample.at>=1800)measureQuality(s,p,stats,now)
+      if(!p.qualitySample||now-p.qualitySample.at>=900)measureQuality(s,p,stats,now)
       let speaking=false
       for(const entry of stats.values()){
         if(entry.trackIdentifier&&(entry.trackIdentifier===p.mediaTrack?.id||entry.trackIdentifier===s.screenAudio?.id))continue
@@ -109,7 +111,7 @@ function qualityVideo(label,stats){
 function networkRows(s){
   $('#netStats').innerHTML=[...s.peers.values()].map(p=>{
     const detail=[
-      p.voiceReceiver?.jitterBufferTarget===80?'语音缓冲目标 80 ms':'',
+      p.voiceReceiver?.jitterBufferTarget?'语音缓冲目标 '+p.voiceReceiver.jitterBufferTarget+' ms':'',
       qualityVideo('发送共享',p.outgoingScreen),
       qualityVideo('接收共享',p.incomingScreen),
       s.screen&&p.subscribed&&p.shareLevel?'共享已降档':''

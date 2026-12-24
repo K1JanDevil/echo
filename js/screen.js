@@ -2,8 +2,8 @@
 const shareLevels=[
   {rate:1,detail:[1,1],motion:[1,1]},
   {rate:.65,detail:[1,.67],motion:[1.25,1]},
-  {rate:.4,detail:[1,.4],motion:[1.6,1]},
-  {rate:.22,detail:[1.35,.33],motion:[2,.67]}
+  {rate:.4,maxBitrate:850000,detail:[1,.4],motion:[1.6,.8]},
+  {rate:.22,maxBitrate:300000,maxFramerate:20,detail:[2.5,.33],motion:[4,.67]}
 ]
 function screenEncoding(s,level=0){
   const tier=shareLevels[level]
@@ -13,7 +13,8 @@ function screenEncoding(s,level=0){
   const ceiling=({720:2000000,1080:3600000,1440:5500000})[s.captureHeight]||3600000
   const fpsFactor=s.captureFps>=50?1.6:s.captureFps<=15?.65:1
   const budget=Math.min(ceiling*fpsFactor,10000000/Math.max(1,viewers))
-  return {maxBitrate:Math.round(budget*tier.rate),maxFramerate:Math.max(5,Math.round(s.captureFps*fps)),
+  return {maxBitrate:Math.min(Math.round(budget*tier.rate),tier.maxBitrate??Infinity),
+    maxFramerate:Math.min(Math.max(5,Math.round(s.captureFps*fps)),tier.maxFramerate??Infinity),
     scaleResolutionDownBy:scale,degradationPreference:motion?'maintain-framerate':'maintain-resolution'}
 }
 async function applyScreenQuality(s,p){
@@ -45,18 +46,27 @@ async function applyScreenQuality(s,p){
     }catch{/* The browser can retain its own adaptation on unsupported senders. */}
   }
 }
-function adaptScreenQuality(s,p,{capacity,voiceLoss,limited,bitrate}){
-  if(!bitrate&&!limited)return
+function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate}){
+  if(!bitrate&&!limited&&!(voiceLoss>=.055))return
   const level=p.shareLevel||0
   const cap=screenEncoding(s,level).maxBitrate
   const nextCap=level>0?screenEncoding(s,level-1).maxBitrate:cap
-  const bad=limited||voiceLoss>=.05||
-    (Number.isFinite(capacity)&&bitrate>=capacity*.7&&capacity<cap*.8+128000)
-  const recovered=!bad&&(!Number.isFinite(capacity)||capacity>=nextCap*.8+128000)
+  const estimated=Number.isFinite(capacity)&&capacity>0
+  const voiceReserve=100000
+  // The encoder may still report bandwidth limitation when Echo's own cap is active.
+  const tight=estimated&&capacity<cap*.85+voiceReserve
+  const bad=voiceLoss>=.055||latencySpike&&limited||
+    (estimated?tight&&(limited||bitrate+voiceReserve>=capacity*.85):limited)
+  const recovered=!bad&&!(voiceLoss>=.03)&&
+    (!estimated||capacity>=Math.min(nextCap*.8,cap*1.45)+voiceReserve)
   p.shareBad=bad?(p.shareBad||0)+1:0
   p.shareGood=recovered?(p.shareGood||0)+1:0
-  if(p.shareBad>=2&&level<shareLevels.length-1){
-    p.shareLevel=level+1
+  if((p.shareBad>=2||latencySpike&&limited)&&level<shareLevels.length-1){
+    let next=level+1
+    if(tight&&limited){
+      while(next<shareLevels.length-1&&screenEncoding(s,next).maxBitrate>capacity-voiceReserve)next++
+    }
+    p.shareLevel=next
     p.shareBad=p.shareGood=0
   }else if(p.shareGood>=4&&level>0){
     p.shareLevel=level-1

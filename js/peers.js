@@ -5,9 +5,11 @@ function peer(s,user,caller){
   if(sound.output&&audio.setSinkId)audio.setSinkId(sound.output).catch(()=>notice(s,'无法使用指定的扬声器，已回到默认输出'))
   audio.muted=s.deaf||!!user.silenced
   document.body.append(audio)
-  const sender=caller?pc.addTransceiver('audio',{direction:'sendrecv'}).sender:null
-  const p={pc,audio,user,sender,caller,work:Promise.resolve()}
+  const p={pc,audio,user,sender:null,caller,work:Promise.resolve()}
   if(caller){
+    const voice=pc.addTransceiver('audio',{direction:'sendrecv'})
+    preferResilientVoice(voice)
+    p.sender=voice.sender
     p.videoSender=pc.addTransceiver('video',{direction:'sendrecv'}).sender
     p.mediaSender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
   }
@@ -36,7 +38,7 @@ function peer(s,user,caller){
     audio.srcObject=new MediaStream([track])
     audio.play().catch(()=>{if(current===s){s.blocked=true;render()}})
   }
-  if(sender&&s.track)queue(p,()=>sender.replaceTrack(s.track))
+  if(p.sender&&s.track)queue(p,()=>p.sender.replaceTrack(s.track))
   if(caller)queue(p,async()=>{
     await describe(s,p)
     if(s.screen)screenSignal(s,p,{screen:true})
