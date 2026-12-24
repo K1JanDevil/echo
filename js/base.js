@@ -16,6 +16,17 @@ async function post(path,data,options={}){
     throw Error(error.name==='TimeoutError'?'请求超时，请稍后重试':'无法连接到 Echo，请检查网络',{cause:error})
   }
 }
+// Repeats a background refresh; the server answers 204 while nothing has changed
+const polled=new Map()
+async function poll(data,options){
+  const key=JSON.stringify(data),saved=polled.get(data.op)
+  const known=saved?.key===key?saved:null
+  const response=await post('/account',known?{...data,known:known.version}:data,options)
+  if(response.status===204&&known)return new Response(known.text)
+  const version=response.headers.get('X-Echo-Version')
+  if(response.ok&&version)polled.set(data.op,{key,version,text:await response.clone().text()})
+  return response
+}
 let current=null, mode=0
 matchMedia('(max-width:800px)').addEventListener('change',event=>{
   if(!event.matches&&mode===0)main.classList.remove('open')

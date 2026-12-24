@@ -29,10 +29,36 @@ function installMic(s,track){
 }
 function stopMeter(s){
   clearInterval(s.sampleTimer)
+  s.sampleTimer=null
   s.probe?.stop()
   s.context?.close().catch(()=>{})
   s.probe=null;s.context=null;s.activeVoice=false;s.holdUntil=0
 }
+// Sampling costs CPU all the time, so it only runs for voice activation and the open settings panel
+function meterNeeded(s){
+  return s===current&&!!s.probe?.enabled&&(sound.gate&&!sound.ptt||dlg.open&&!s.testing&&!!$('#micMeter'))
+}
+function updateMeter(s){
+  if(!s.probe)return
+  const ctx=s.context
+  if(meterNeeded(s)){
+    if(!s.sampleTimer){
+      // The analyser still holds sound from before the pause; wait until it is replaced
+      s.meterFrom=ctx.currentTime+.06
+      s.sampleTimer=setInterval(s.sample,40)
+    }
+    if(ctx.state!=='running')ctx.resume().catch(()=>{})
+    return
+  }
+  clearInterval(s.sampleTimer)
+  s.sampleTimer=null
+  ctx.suspend().catch(()=>{})
+  if(dlg.open&&!s.testing&&!s.probe.enabled&&$('#micMeter')){
+    $('#micMeter').value=-90
+    $('#micReading').textContent='麦克风已关闭'
+  }
+}
+dlg.addEventListener('close',()=>{if(current)updateMeter(current)})
 function startMeter(s){
   try{
     const ctx=s.context=new AudioContext()
@@ -41,18 +67,19 @@ function startMeter(s){
     analyser.fftSize=2048
     ctx.createMediaStreamSource(new MediaStream([probe])).connect(analyser)
     const buffer=new Float32Array(analyser.fftSize)
-    s.sampleTimer=setInterval(()=>{
-      if(s!==current)return
+    s.sample=()=>{
+      if(!meterNeeded(s))return updateMeter(s)
+      if(ctx.currentTime<s.meterFrom)return
       analyser.getFloatTimeDomainData(buffer)
       let sum=0
       for(const sample of buffer)sum+=sample*sample
-      const db=probe.enabled?Math.max(-90,10*Math.log10(sum/buffer.length)):-90
+      const db=Math.max(-90,10*Math.log10(sum/buffer.length))
       const meter=$('#micMeter')
       if(meter&&dlg.open&&!s.testing){
         meter.value=db
-        $('#micReading').textContent=probe.enabled?Math.round(db)+' dBFS':'麦克风已关闭'
+        $('#micReading').textContent=Math.round(db)+' dBFS'
       }
-      if(!sound.gate||sound.ptt||!probe.enabled)return
+      if(!sound.gate||sound.ptt)return
       const now=performance.now()
       if(db>=sound.threshold)s.holdUntil=now+360
       const active=now<s.holdUntil
@@ -61,7 +88,8 @@ function startMeter(s){
         s.track.enabled=transmitting(s)
         document.getElementById('member-'+s.id)?.classList.toggle('talk',s.track.enabled)
       }
-    },40)
+    }
+    updateMeter(s)
   }catch{stopMeter(s)}
 }
 function deviceHint(form){
@@ -97,7 +125,7 @@ function syncMic(s){
   if(s.muted||s.deaf)s.holding=false
   s.activeVoice=false;s.holdUntil=0
   if(s.probe)s.probe.enabled=!s.muted&&!s.deaf&&!sound.ptt
-  if(s.probe?.enabled&&s.context.state==='suspended')s.context.resume().catch(()=>{})
+  updateMeter(s)
   if(s.track)s.track.enabled=transmitting(s)
   send(s,{type:'mute',muted:s.muted||s.deaf||sound.ptt&&!s.holding})
   render()

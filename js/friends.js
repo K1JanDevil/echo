@@ -16,7 +16,8 @@ function updateBadge(){
 async function socialRequest(fields={}){
   const viewer=accountState.me?.id
   const generation=revision
-  const response=await post('/account',{op:'friends',viewer,...fields},{signal:AbortSignal.timeout(10000)})
+  const data={op:'friends',viewer,...fields},options={signal:AbortSignal.timeout(10000)}
+  const response=await (fields.action?post('/account',data,options):poll(data,options))
   if(response.status===401&&viewer&&viewer===accountState.me?.id&&generation===revision){
     // A request already in flight during a password change may carry the previous cookie.
     const check=await post('/account',{op:'state'},{signal:AbortSignal.timeout(6000)})

@@ -113,7 +113,7 @@ section .hero h1,section .hero span{max-width:68%;white-space:nowrap;overflow:hi
 .talk .avatar{box-shadow:0 0 0 3px var(--live),0 0 0 5px var(--green)}
 .person svg{width:16px;height:16px;color:var(--faint)}
 .green,.talk svg{color:var(--green)}
-.talk svg{animation:voice 1s ease-in-out infinite alternate}
+.talk svg{animation:voice 1s steps(4) infinite alternate}
 @keyframes voice{from{transform:scaleY(.55)}to{transform:scaleY(1.2)}}
 .person,.me,.hero h1,.top b{min-width:0;overflow-wrap:anywhere}
 .nickname,.me>div:last-child,.hero h1,.top b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}

@@ -241,6 +241,7 @@ async function audioSettings(){
   </form>`
   const form=$('#audioForm'),note=$('#audioNote'),save=form.querySelector('.primary')
   if(!dlg.open)dlg.showModal()
+  if(s)updateMeter(s)
   form.bitrate.value=sound.bitrate
   const supports=navigator.mediaDevices?.getSupportedConstraints?.()||{}
   for(const box of form.querySelectorAll('input[type=checkbox]')){

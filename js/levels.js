@@ -70,26 +70,47 @@ function measureQuality(s,p,stats,now){
   })
   queueScreenQuality(s,p)
 }
+// Reads the level carried by the voice packets themselves, far cheaper than a full getStats().
+// Returns undefined when the browser does not expose it.
+function hearing(p,now){
+  const receiver=p.voiceReceiver
+  if(!receiver)return false
+  if(!receiver.getSynchronizationSources)return undefined
+  const [source]=receiver.getSynchronizationSources()
+  if(source&&source.audioLevel===undefined)return undefined
+  // An unchanged timestamp means no new packet arrived
+  if(source&&source.rtpTimestamp!==p.voiceStamp&&source.audioLevel>0.005)p.voiceUntil=now+400
+  p.voiceStamp=source?.rtpTimestamp
+  return now<p.voiceUntil
+}
 async function levels(s){
   if(s!==current||s.measuring)return
   s.measuring=true
   let local=false
   try{
-    await Promise.allSettled([...s.peers.values()].map(async p=>{
+    const peers=[...s.peers.values()]
+    // One connection is enough to read the level of our own microphone
+    const own=transmitting(s)&&!sound.gate?peers.find(p=>p.pc.connectionState==='connected'):null
+    await Promise.allSettled(peers.map(async p=>{
+      const at=performance.now()
+      let speaking=p.user.muted?false:hearing(p,at)
+      const sharing=s.screen&&p.subscribed
+      const card=()=>document.getElementById('member-'+p.user.id)?.classList.toggle('talk',!!speaking&&!p.user.muted&&!s.deaf)
+      if(speaking!==undefined&&p!==own&&!sharing&&p.qualitySample&&at-p.qualitySample.at<900)return card()
       const stats=await p.pc.getStats()
       if(s!==current||s.peers.get(p.user.id)!==p)return
       const now=performance.now()
       detectScreenCongestion(s,p,stats,now)
       if(!p.qualitySample||now-p.qualitySample.at>=900)measureQuality(s,p,stats,now)
-      let speaking=false
+      const direct=speaking!==undefined
       for(const entry of stats.values()){
         if(entry.trackIdentifier&&(entry.trackIdentifier===p.mediaTrack?.id||entry.trackIdentifier===s.screenAudio?.id))continue
         if(entry.kind==='audio'&&entry.audioLevel>0.016){
-          if(entry.type==='inbound-rtp')speaking=true
+          if(entry.type==='inbound-rtp'&&!direct)speaking=true
           if(entry.type==='media-source')local=true
         }
       }
-      document.getElementById('member-'+p.user.id)?.classList.toggle('talk',speaking&&!p.user.muted&&!s.deaf)
+      card()
     }))
     if(s===current)s.updateShareQuality?.()
     if(s===current&&dlg.open&&$('#netStats'))networkRows(s)
@@ -105,7 +126,8 @@ function qualityVideo(label,stats){
   return label+' '+detail.join(' · ')
 }
 function networkRows(s){
-  $('#netStats').innerHTML=[...s.peers.values()].map(p=>{
+  const box=$('#netStats')
+  const html=[...s.peers.values()].map(p=>{
     const detail=[
       p.voiceReceiver?.jitterBufferTarget?'语音缓冲目标 '+p.voiceReceiver.jitterBufferTarget+' ms':'',
       qualityVideo('发送共享',p.outgoingScreen),
@@ -116,6 +138,7 @@ function networkRows(s){
       <span>${p.loss==null?'—':p.loss+'%'}</span><span>${p.jitter==null?'—':Math.round(p.jitter)+' ms'}</span>
       ${detail?'<small class="qualityMedia">'+detail+'</small>':''}</div>`
   }).join('')||'<p>等待其他成员加入…</p>'
+  if(box.rendered!==html)box.innerHTML=box.rendered=html
 }
 function networkInfo(){
   dlg.querySelector('h3').textContent='通话质量'

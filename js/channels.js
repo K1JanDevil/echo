@@ -69,7 +69,7 @@ async function refreshRoster(){
   if(channelDrag||!space||!viewer||!document.querySelector('.channelTree'))return
   const seq=++rosterRequest
   try{
-    const res=await post('/account',{op:'roster',space:space.id,viewer},{signal:AbortSignal.timeout(6000)})
+    const res=await poll({op:'roster',space:space.id,viewer},{signal:AbortSignal.timeout(6000)})
     if(!res.ok){
       if(res.status===403&&space===activeSpace()&&seq===rosterRequest)closeUnauthorizedAudit(null)
       return

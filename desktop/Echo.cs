@@ -133,6 +133,7 @@ partial class Echo : Form {
     };
     overlay.UpdateState("Echo",state,"",false);
     Shown+=Start;
+    VisibleChanged+=(o,e)=>TrimMemory();
     Resize+=(o,e)=>{if(ready&&WindowState==FormWindowState.Minimized)ToTray();};
   }
   // Returns "" for this computer, an origin ending in "/" for a server, or null when invalid.
@@ -268,6 +269,13 @@ partial class Echo : Form {
       WindowState=previousState;
     }
   }
+  // In the tray and outside a call, let WebView2 give memory back to Windows
+  void TrimMemory(){
+    if(!ready||quitting)return;
+    try{
+      web.CoreWebView2.MemoryUsageTargetLevel=!Visible&&!inRoom?CoreWebView2MemoryUsageTargetLevel.Low:CoreWebView2MemoryUsageTargetLevel.Normal;
+    }catch(NotImplementedException){}catch(InvalidOperationException){}catch(InvalidCastException){}catch(System.Runtime.InteropServices.COMException){}
+  }
   void Restore(){Show();WindowState=FormWindowState.Normal;Activate();}
   void ToTray(){
     Hide();
@@ -286,7 +294,7 @@ partial class Echo : Form {
       var v=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(message);
       string room=(string)v["room"],voice=(string)v["label"],speakers=(string)v["speakers"];
       bool next=(bool)v["armed"],sharing=(bool)v["sharing"],joined=(bool)v["joined"];
-      if(armed!=next||inRoom!=joined){armed=next;inRoom=joined;Bind();}
+      if(armed!=next||inRoom!=joined){armed=next;inRoom=joined;Bind();TrimMemory();}
       state=voice;
       string incoming=(string)v["ringing"];
       if(!test&&incoming.Length>0&&incoming!=ringing&&(!Visible||!ContainsFocus))

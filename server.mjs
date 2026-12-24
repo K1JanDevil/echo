@@ -3,6 +3,7 @@ import {directory,modify} from './directory.mjs'
 import https from 'node:https'
 import {randomBytes,createHmac,timingSafeEqual,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
+import {gzipSync} from 'node:zlib'
 import {pathToFileURL} from 'node:url'
 
 const token=()=>randomBytes(18).toString('base64url')
@@ -13,6 +14,16 @@ const files=new Map([['/','index.html'],['/css/style.css','css/style.css'],['/sw
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',webmanifest:'application/manifest+json; charset=utf-8',png:'image/png'}
 const safe=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n
 const hash=value=>createHash('sha256').update(value).digest()
+const packed=new Map()
+// Compresses each file once and again only after it changes on disk
+function pack(path,content){
+  const last=packed.get(path)
+  if(last?.content.equals(content))return last
+  const zipped=/\.png$/.test(path)?null:gzipSync(content)
+  const entry={content,zipped,tag:'W/"'+hash(content).toString('base64url')+'"'}
+  packed.set(path,entry)
+  return entry
+}
 const maxUpload=5*1024*1024
 function mediaType(bytes){
   const prefix=bytes.subarray(0,12).toString('hex')
@@ -137,10 +148,18 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       if(req.method==='GET'&&files.has(req.url)){
         const file=files.get(req.url)
         res.setHeader('Content-Type',types[file.split('.').pop()])
-        const content=readFileSync(new URL(file,import.meta.url))
-        if(req.url!=='/')return res.end(content)
-        const page=content.toString('utf8')
-        return res.end(password?page.replace('<html lang="zh-CN">','<html lang="zh-CN" data-locked>'):page)
+        let content=readFileSync(new URL(file,import.meta.url))
+        const gated=password&&req.url==='/'
+        if(gated)content=Buffer.from(content.toString('utf8').replace('<html lang="zh-CN">','<html lang="zh-CN" data-locked>'))
+        const {zipped,tag}=pack((gated?'locked:':'')+file,content)
+        // Browsers keep a copy but check it on every visit, so updates still show at once
+        res.setHeader('Cache-Control','no-cache, no-transform')
+        res.setHeader('ETag',tag)
+        res.setHeader('Vary','Accept-Encoding')
+        if(req.headers['if-none-match']===tag)return end(304)
+        if(!zipped||!/\bgzip\b/.test(req.headers['accept-encoding']||''))return res.end(content)
+        res.setHeader('Content-Encoding','gzip')
+        return res.end(zipped)
       }
       if(req.method!=='POST')return end(404)
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return end(403)
@@ -232,7 +251,13 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           const state=await accounts.api(req,res,data)
           if(data.op==='profile'&&state?.me)syncProfile(state.me)
           res.setHeader('Content-Type','application/json')
-          return end(200,JSON.stringify(state))
+          const text=JSON.stringify(state)
+          if(data.op==='roster'||data.op==='friends'&&!data.action){
+            const version=hash(text).toString('base64url')
+            res.setHeader('X-Echo-Version',version)
+            if(data.known===version)return end(204)
+          }
+          return end(200,text)
         }catch(e){
           if(e.retryAfter){
             res.setHeader('Retry-After',e.retryAfter)

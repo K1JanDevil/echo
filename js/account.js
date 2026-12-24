@@ -18,6 +18,7 @@ async function accountAction(data){
     loginAlert=null
     clearCallBox()
     contacts=[]
+    polled.clear()
     chatDrafts.clear()
     myPresence=null
     conversation=''

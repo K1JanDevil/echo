@@ -731,3 +731,40 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   await b.api({op:'logout'})
   await b.enter(channel,403)
 })
+
+test('page files are compressed and revalidated, unchanged refreshes carry no body',async t=>{
+  const server=createServer([],{password:'test-only-room-passcode'})
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const base='http://127.0.0.1:'+server.address().port
+  const page=await fetch(base+'/')
+  assert.equal(page.headers.get('content-encoding'),'gzip')
+  assert.match(await page.text(),/data-locked/)
+  const again=await fetch(base+'/',{headers:{'if-none-match':page.headers.get('etag')}})
+  assert.equal(again.status,304)
+  const plain=await fetch(base+'/js/main.js',{headers:{'accept-encoding':'identity'}})
+  assert.equal(plain.headers.get('content-encoding'),null)
+  assert.equal(await plain.text(),readFileSync(new URL('js/main.js',import.meta.url),'utf8'))
+  const icon=await fetch(base+'/icons/icon-192.png')
+  assert.equal(icon.headers.get('content-encoding'),null)
+  let cookie=''
+  const post=data=>fetch(base+'/account',{method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(data)})
+  const joined=await post({op:'register',login:'poller',nick:'poller',pass:'sample-pass',password:'test-only-room-passcode'})
+  cookie=joined.headers.get('set-cookie').split(';')[0]
+  const viewer=(await joined.json()).me.id
+  const space=(await (await post({op:'create',label:'Poll'})).json()).spaces[0]
+  for(const data of [{op:'roster',space:space.id,viewer},{op:'friends',viewer}]){
+    const first=await post(data),known=first.headers.get('x-echo-version')
+    assert.equal(first.status,200)
+    const same=await post({...data,known})
+    assert.equal(same.status,204)
+    assert.equal(await same.text(),'')
+    assert.equal((await post({...data,known:'stale'})).status,200)
+  }
+  const roster={op:'roster',space:space.id,viewer}
+  const known=(await post(roster)).headers.get('x-echo-version')
+  await post({op:'profile',nick:'renamed',color:1})
+  const changed=await post({...roster,known})
+  assert.equal(changed.status,200)
+  assert.equal((await changed.json()).people[0].nick,'renamed')
+})

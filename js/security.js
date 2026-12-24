@@ -23,6 +23,7 @@ function signedOut(){
   selected=conversation=''
   contacts=[]
   myPresence=loginAlert=null
+  polled.clear()
   chatDrafts.clear()
   $('#alertToast').hidden=true
   $('#panel').replaceChildren()
