@@ -60,7 +60,8 @@ password=${password:-$(openssl rand -hex 16)}
 turnSecret=${turnSecret:-$(openssl rand -hex 32)}
 
 step '申请 HTTPS 证书（首次会询问邮箱和 Let’s Encrypt 条款）'
-certbot certonly --standalone --cert-name "$domain" -d "$domain" --keep-until-expiring
+certbot certonly --standalone --cert-name "$domain" -d "$domain" --keep-until-expiring ||
+  die '证书申请失败。确认云防火墙已放行 TCP 80，并且没有别的程序占用 80 端口'
 cat >/etc/letsencrypt/renewal-hooks/deploy/echo <<HOOK
 #!/bin/sh
 # 续期后更新 Echo 使用的证书。Echo 在每日维护时重启，避免白天打断通话。

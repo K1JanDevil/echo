@@ -84,7 +84,7 @@ Echo 可以作为应用安装（PWA），需要通过 HTTPS 地址访问，本�
 
 当前本机实例没有公网入口。远程使用需要准备可访问的主机、域名、对应的有效 HTTPS 证书和私钥。服务器不自动申请或续签证书，更新文件后需重启服务。以下是私用部署配置示例。
 
-1. 将 server.mjs、directory.mjs、index.html、sw.js、manifest.webmanifest 以及 js、css、icons 三个文件夹放在同一目录。把 .env.example 复制为 .env，限制其读取权限。填入证书文件路径和随机的服务器共享口令。可用下面的命令生成随机值。
+1. 将 server.mjs、directory.mjs、login-guard.mjs、index.html、sw.js、manifest.webmanifest 以及 js、css、icons 三个文件夹放在同一目录。把 .env.example 复制为 .env，限制其读取权限。填入证书文件路径和随机的服务器共享口令。可用下面的命令生成随机值。
 
 ```
 node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
@@ -94,6 +94,37 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
 3. 把口令与房间链接分开传递，仅邀请可信任的人。口令适用于整台服务器，持有者也能创建房间。直接连接的参与者可能知道彼此网络地址。Node 服务转发信令和聊天，语音通过 WebRTC 点对点或中继传输。临时房间和固定服务器的权限及存储规则不同。
 4. 跨网络直连可能失败。按需提供自己的 STUN 和兼容共享密钥模式的 TURN 服务。TURN_SECRET 与中继服务端保持一致，和服务器口令分开。配置 TURN_URLS 后，加入成功才会下发一小时有效的临时凭证，服务器每 45 分钟下发一次新凭证。正在走中继的连接会用新凭证自动重启 ICE，通话不用中断。ICE_SERVERS 原样发送到客户端，不要写入长期密钥。不配置这些地址时只尝试本地可达的候选地址。
 5. 使用两台处于不同网络的设备，检查邀请、双向通话和静音。公网及真实中继仍需在部署环境中实测。内置限流按直接连接地址每分钟最多 20 次加入尝试，登录和注册另外共用每分钟 20 次的额度，按会话每 10 秒最多 240 条事件。反向代理下务必保留 Host 并关闭响应缓冲，代理地址可能共享同一限额。
+
+### 用脚本部署到 Ubuntu 24.04
+
+`deploy/install.sh` 会安装 Node.js 24、Echo、Let’s Encrypt 证书和 coturn，并设置开机自启与每日备份。适合只运行 Echo 的服务器，会覆盖 `/etc/turnserver.conf`，并占用 80 和 443 端口。
+
+1. 给服务器绑定固定公网 IP，把域名的 A 记录指向它，不要添加 AAAA 记录。
+2. 在云防火墙放行 TCP 80、TCP 443、TCP 和 UDP 3478、UDP 49152-50151。TCP 80 用于证书续期，需要一直放行。
+3. 在开发电脑上打包并上传。`git archive` 只包含已提交的文件，不会带上本机数据库。
+
+```
+git -C D:\speaking archive --format=tar.gz -o echo.tar.gz HEAD
+scp -i 私钥文件 echo.tar.gz ubuntu@服务器IP:
+```
+
+4. 登录服务器安装。首次运行时 certbot 会询问邮箱和服务条款。
+
+```
+rm -rf echo-src && mkdir echo-src && tar -xzf echo.tar.gz -C echo-src
+sudo bash echo-src/deploy/install.sh voice.example.org
+```
+
+更新时重复第 3、4 步。口令、TURN 密钥和数据库会保留。更新前先备份数据库，新版本启动失败时换回旧程序，但不会自动还原数据库。更新会断开进行中的通话。
+
+| 位置 | 内容 |
+|---|---|
+| `/opt/echo` | 程序文件 |
+| `/etc/echo/echo.env` | 配置、服务器口令和 TURN 密钥，仅 root 可读 |
+| `/var/lib/echo/echo.sqlite` | 数据库 |
+| `/var/lib/echo/backups` | 最近 14 份备份 |
+
+每天北京时间 4:00 自动备份，证书有更新时顺便重启 Echo。备份与数据库在同一块磁盘上，请另外保存到其他位置。查看日志用 `sudo journalctl -u echo-server -n 50`，查看中继日志用 `sudo journalctl -u coturn -n 50`。
 
 ## 测试
 
