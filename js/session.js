@@ -201,7 +201,7 @@ function receive(s,event){
     }else history.replaceState(null,'','#'+s.room)
     try{localStorage.setItem('echo.name',s.name)}catch{}
     document.body.classList.remove('home')
-    s.meter=setInterval(()=>levels(s),220)
+    s.meter=setInterval(()=>listenIn(s),55)
     for(const u of event.users)peer(s,u,false)
     render()
     if(s.channel)refreshRoster()

@@ -79,9 +79,17 @@ function hearing(p,now){
   const [source]=receiver.getSynchronizationSources()
   if(source&&source.audioLevel===undefined)return undefined
   // An unchanged timestamp means no new packet arrived
-  if(source&&source.rtpTimestamp!==p.voiceStamp&&source.audioLevel>0.005)p.voiceUntil=now+400
+  if(source&&source.rtpTimestamp!==p.voiceStamp&&source.audioLevel>0.005)p.voiceUntil=now+600
   p.voiceStamp=source?.rtpTimestamp
   return now<p.voiceUntil
+}
+// One packet covers about 20 ms, so short sounds are missed unless packets are sampled often
+function listenIn(s){
+  if(s!==current)return
+  const now=performance.now()
+  for(const p of s.peers.values())p.speaking=p.user.muted?false:hearing(p,now)
+  s.beat=((s.beat||0)+1)%4
+  if(!s.beat)levels(s)
 }
 async function levels(s){
   if(s!==current||s.measuring)return
@@ -93,7 +101,7 @@ async function levels(s){
     const own=transmitting(s)&&!sound.gate?peers.find(p=>p.pc.connectionState==='connected'):null
     await Promise.allSettled(peers.map(async p=>{
       const at=performance.now()
-      let speaking=p.user.muted?false:hearing(p,at)
+      let speaking=p.speaking
       const sharing=s.screen&&p.subscribed
       const card=()=>document.getElementById('member-'+p.user.id)?.classList.toggle('talk',!!speaking&&!p.user.muted&&!s.deaf)
       if(speaking!==undefined&&p!==own&&!sharing&&p.qualitySample&&at-p.qualitySample.at<900)return card()
