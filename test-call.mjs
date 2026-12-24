@@ -226,6 +226,29 @@ async function testCall(){
   })()`),'screen sender limits and measured frames')
   await wait(()=>b("$('.viewerTools small').textContent.includes('480 × 270')&&$('.viewerTools small').textContent.includes('fps')"),'measured receive quality')
   assert.ok(await a(`(()=>{
+    const track={}
+    const p={subscribed:true,videoSender:{track},pc:{signalingState:'have-local-offer'}}
+    const s={screen:track,captureHeight:720,captureFps:30,captureMode:'motion',peers:new Map()}
+    const video={id:'out',type:'outbound-rtp',kind:'video',mediaSourceId:'source',remoteId:'report',
+      frameWidth:320,frameHeight:180,targetBitrate:2000000}
+    const pair={availableOutgoingBitrate:2200000}
+    const report={roundTripTime:.01}
+    const stats=new Map([['out',video],['source',{height:720}],['report',report],
+      ['transport',{type:'transport',selectedCandidatePairId:'pair'}],['pair',pair]])
+    for(let i=0;i<4;i++)detectScreenCongestion(s,p,stats,250*i)
+    if(p.shareContent.cap!==650000||p.shareBurst||p.shareLevel)return false
+    pair.availableOutgoingBitrate=450000
+    report.roundTripTime=.4
+    detectScreenCongestion(s,p,stats,1000)
+    if(p.shareBurst?.cap!==350000||p.shareLevel)return false
+    detectScreenCongestion(s,p,stats,3300)
+    if(p.shareBurst)return false
+    video.frameWidth=1280
+    video.frameHeight=720
+    for(let i=0;i<4;i++)detectScreenCongestion(s,p,stats,3500+250*i)
+    return p.shareContent.cap===undefined
+  })()`))
+  assert.ok(await a(`(()=>{
     const p={},s={captureHeight:1080,captureFps:30,captureMode:'detail',peers:new Map()}
     const congested={capacity:1400000,bitrate:1200000}
     adaptScreenQuality(s,p,congested)

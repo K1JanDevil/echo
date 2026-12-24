@@ -101,13 +101,16 @@ const getStats=`(async()=>{
   const pair=stats.get(transport?.selectedCandidatePairId)
   const voice=rows.find(row=>row.type==='inbound-rtp'&&row.trackIdentifier===p.voiceReceiver?.track.id)
   const video=rows.find(row=>row.type==='inbound-rtp'&&row.kind==='video')
+  const sent=rows.find(row=>row.type==='outbound-rtp'&&row.kind==='video')
+  const videoRr=stats.get(sent?.remoteId)
   const audioSdp=p.pc.localDescription?.sdp.split('\\r\\nm=').find(section=>section.startsWith('audio '))
   const payload=audioSdp?.split('\\r\\n')[0].split(' ')[3]
   const voiceFormat=audioSdp?.split('\\r\\n').find(line=>line.startsWith('a=rtpmap:'+payload+' '))?.split(' ')[1]
   return {at:performance.now(),state:p.pc.connectionState,protocol:stats.get(pair?.localCandidateId)?.protocol,
     voiceFormat,
     rtt:pair?.currentRoundTripTime,capacity:pair?.availableOutgoingBitrate,tier:p.shareLevel||0,
-    buffer:p.voiceReceiver?.jitterBufferTarget,voice,video}
+    cap:p.videoSender?.getParameters().encodings?.[0]?.maxBitrate,
+    buffer:p.voiceReceiver?.jitterBufferTarget,voice,video,sent,videoRr}
 })()`
 
 function summarize(rows){
@@ -135,16 +138,27 @@ function summarize(rows){
 async function collect(a,b,relay,stage,seconds,conditions){
   relay.configure(conditions)
   const aRows=[],bRows=[]
-  const until=performance.now()+seconds*1000
-  while(performance.now()<until){
+  const start=performance.now()
+  let nextTrace=0
+  while(performance.now()-start<seconds*1000){
     const [left,right]=await Promise.all([a(getStats),b(getStats)])
     aRows.push(left)
     bRows.push(right)
+    const elapsed=performance.now()-start
+    if(process.argv.includes('--weak-trace')&&conditions&&elapsed>=nextTrace){
+      console.log(Math.round(elapsed)+' ms',JSON.stringify({
+        tier:left.tier,cap:left.cap,estimate:left.capacity,iceRtt:left.rtt,rtcpRtt:left.videoRr?.roundTripTime,
+        target:left.sent?.targetBitrate,sent:left.sent?.bytesSent,reason:left.sent?.qualityLimitationReason,
+        decoded:right.video?.framesDecoded,freezeSeconds:right.video?.totalFreezesDuration,queueDrops:relay.counters().queueLoss
+      }))
+      nextTrace+=500
+    }
     await delay(250)
   }
   const sender=summarize(aRows),viewer=summarize(bRows)
-  console.log(stage,JSON.stringify({packets:relay.counters(),sender,viewer}))
-  return {sender,viewer}
+  const packets=relay.counters()
+  console.log(stage,JSON.stringify({packets,sender,viewer}))
+  return {sender,viewer,packets}
 }
 
 export async function testWeakNetwork(a,b,wait){
@@ -210,6 +224,7 @@ async function testMedia(a,b,wait,relay){
     }
     assert.ok(viewer.videoFps>1,'video continues under load')
   }
+  assert.ok(weak.packets.queueLoss<60,'switching to the 750 kbps link avoids a large send burst')
   assert.ok(restored.sender.endTier<severe.sender.endTier,'screen quality leaves the weak network tier')
   assert.equal(restored.viewer.endBufferMs,0,'restored voice returns to browser-managed buffering')
   assert.ok(restored.viewer.videoFps>=8,'video stays active as quality recovers')

@@ -68,12 +68,7 @@ function measureQuality(s,p,stats,now){
     limited:sample.outbound?.qualityLimitationReason==='bandwidth',
     bitrate:p.outgoingScreen?.bitrate
   })
-  if(!p.qualityQueued&&p.pc.signalingState==='stable'){
-    p.qualityQueued=true
-    queue(p,async()=>{
-      try{await applyScreenQuality(s,p)}finally{p.qualityQueued=false}
-    })
-  }
+  queueScreenQuality(s,p)
 }
 async function levels(s){
   if(s!==current||s.measuring)return
@@ -84,6 +79,7 @@ async function levels(s){
       const stats=await p.pc.getStats()
       if(s!==current||s.peers.get(p.user.id)!==p)return
       const now=performance.now()
+      detectScreenCongestion(s,p,stats,now)
       if(!p.qualitySample||now-p.qualitySample.at>=900)measureQuality(s,p,stats,now)
       let speaking=false
       for(const entry of stats.values()){

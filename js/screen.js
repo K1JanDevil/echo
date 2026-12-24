@@ -5,9 +5,12 @@ const shareLevels=[
   {rate:.4,maxBitrate:850000,detail:[1,.4],motion:[1.6,.8]},
   {rate:.22,maxBitrate:300000,maxFramerate:20,detail:[2.5,.33],motion:[4,.67]}
 ]
+function shareMotion(s){
+  return s.captureMode==='motion'||s.captureMode==='auto'&&s.captureFps>=50
+}
 function screenEncoding(s,level=0){
   const tier=shareLevels[level]
-  const motion=s.captureMode==='motion'||s.captureMode==='auto'&&s.captureFps>=50
+  const motion=shareMotion(s)
   const [scale,fps]=motion?tier.motion:tier.detail
   const viewers=[...s.peers.values()].filter(peer=>peer.subscribed&&peer.pc.connectionState==='connected').length
   const ceiling=({720:2000000,1080:3600000,1440:5500000})[s.captureHeight]||3600000
@@ -21,6 +24,8 @@ async function applyScreenQuality(s,p){
   const sender=p.videoSender
   if(s!==current||!s.screen||!p.subscribed||sender?.track!==s.screen||p.pc.signalingState!=='stable')return
   const {degradationPreference,...encoding}=screenEncoding(s,p.shareLevel)
+  if(p.shareContent?.track===s.screen)encoding.maxBitrate=Math.min(encoding.maxBitrate,p.shareContent.cap??Infinity)
+  if(p.shareBurst?.track===s.screen)encoding.maxBitrate=Math.min(encoding.maxBitrate,p.shareBurst.cap)
   const signature=JSON.stringify([encoding,degradationPreference])
   if(p.appliedScreenQuality===signature)return
   async function configure(extended){
@@ -46,10 +51,63 @@ async function applyScreenQuality(s,p){
     }catch{/* The browser can retain its own adaptation on unsupported senders. */}
   }
 }
+function queueScreenQuality(s,p){
+  if(p.qualityQueued||p.pc.signalingState!=='stable')return
+  p.qualityQueued=true
+  queue(p,async()=>{
+    try{await applyScreenQuality(s,p)}finally{p.qualityQueued=false}
+  })
+}
+function detectScreenCongestion(s,p,stats,now){
+  if(!s.screen||!p.subscribed||p.videoSender?.track!==s.screen){
+    p.shareFeedback=p.shareBurst=p.shareContent=null
+    return
+  }
+  let outgoing,pair
+  for(const entry of stats.values()){
+    if(entry.type==='outbound-rtp'&&entry.kind==='video')outgoing=entry
+    if(entry.type==='transport')pair=stats.get(entry.selectedCandidatePairId)||pair
+  }
+  if(!outgoing)return
+  const source=stats.get(outgoing.mediaSourceId)
+  const content=p.shareContent?.track===s.screen?p.shareContent:(p.shareContent={track:s.screen})
+  if(shareMotion(s)&&!p.shareLevel&&outgoing.frameHeight>0&&source?.height){
+    const reduced=outgoing.frameHeight<=source.height/2
+    // Avoid sending a full-size bitrate when the encoder is already producing small frames.
+    const pixels=outgoing.frameWidth*outgoing.frameHeight
+    const cap=reduced?Math.max(600000,Math.ceil(pixels*s.captureFps*.35/50000)*50000):undefined
+    content.samples=cap===content.last?(content.samples||0)+1:1
+    content.last=cap
+    if(content.samples>=4&&content.cap!==cap){
+      content.cap=cap
+      queueScreenQuality(s,p)
+    }
+  }
+  const remote=stats.get(outgoing.remoteId)
+  const {availableOutgoingBitrate:capacity}=pair||{}
+  const rtt=remote?.roundTripTime??pair?.currentRoundTripTime
+  const previous=p.shareFeedback
+  p.shareFeedback={track:s.screen,id:outgoing.id,rtt,capacity,target:outgoing.targetBitrate}
+  if(p.shareBurst?.track!==s.screen||now>=p.shareBurst.until)p.shareBurst=null
+  if(previous?.track!==s.screen||previous.id!==outgoing.id)return
+  const cap=Math.min(screenEncoding(s,p.shareLevel).maxBitrate,content.cap??Infinity)
+  // RTP feedback can show a sudden bottleneck before the next ICE RTT update.
+  const highTraffic=Math.max(outgoing.targetBitrate||0,previous.target||0)>500000
+  const delayJump=highTraffic&&rtt-previous.rtt>=.12
+  const budgetDrop=capacity>0&&capacity<previous.capacity*.65&&capacity<cap*.85+100000
+  if(!delayJump&&!budgetDrop)return
+  const temporaryCap=capacity>0?Math.min(500000,Math.max(180000,Math.floor((capacity-100000)/50000)*50000)):500000
+  if(temporaryCap<(p.shareBurst?.cap??cap)){
+    // Reduce the payload first and let sustained pressure change the frame size later.
+    p.shareBurst={track:s.screen,cap:temporaryCap,until:now+2200}
+    queueScreenQuality(s,p)
+  }
+}
 function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate}){
   if(!bitrate&&!limited&&!(voiceLoss>=.055))return
   const level=p.shareLevel||0
-  const cap=screenEncoding(s,level).maxBitrate
+  const contentCap=p.shareContent?.track===s.screen?p.shareContent?.cap:undefined
+  const cap=Math.min(screenEncoding(s,level).maxBitrate,contentCap??Infinity)
   const nextCap=level>0?screenEncoding(s,level-1).maxBitrate:cap
   const estimated=Number.isFinite(capacity)&&capacity>0
   const voiceReserve=100000
@@ -61,6 +119,7 @@ function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate
     (!estimated||capacity>=Math.min(nextCap*.8,cap*1.45)+voiceReserve)
   p.shareBad=bad?(p.shareBad||0)+1:0
   p.shareGood=recovered?(p.shareGood||0)+1:0
+  if(p.shareBurst&&p.shareBurst.track===s.screen)return
   if((p.shareBad>=2||latencySpike&&limited)&&level<shareLevels.length-1){
     let next=level+1
     if(tight&&limited){
