@@ -64,6 +64,27 @@ function channelNotificationButton(channel){
   return `<button type="button" class="channelNotify" title="${name}" aria-label="${name}"
     onclick="editChannelNotification('${channel.id}')">${icon(mode==='muted'?'bellOff':'bell')}<span>${mode==='muted'?'已静音':'通知'}</span></button>`
 }
+async function readAllChannel(id,spaceId){
+  const viewer=accountState.me?.id
+  const ticket=toastTimer
+  const response=await post('/account',{op:'channelReadAll',viewer,channel:id},{signal:AbortSignal.timeout(10000)})
+  if(!response.ok)throw Error(await response.text()||'无法标为已读')
+  const updated=await response.json()
+  if(accountState.me?.id!==viewer)return
+  const saved=accountState.spaces.find(item=>item.id===spaceId)?.channels.find(item=>item.id===id)
+  if(saved&&(saved.readVersion===undefined||updated.readVersion>=saved.readVersion))Object.assign(saved,updated)
+  rosterRequest++
+  if(current?.channel===id&&current.key&&
+    (updated.readVersion>current.readVersion||updated.readVersion===current.readVersion&&updated.through>=current.through)){
+    Object.assign(current,updated)
+    updateUnread(current)
+    current.firstUnread=current.log.find(message=>message.mid>current.through&&!message.removed&&message.author!==viewer)?.mid??null
+    render()
+  }
+  if(activeSpace()?.id===spaceId)filterChannels()
+  dismissReadToast('channel:'+id,ticket)
+  refreshRoster()
+}
 function editChannelNotification(id){
   const viewer=accountState.me?.id,space=activeSpace()
   const channel=space?.channels.find(c=>c.id===id)
@@ -89,28 +110,9 @@ function editChannelNotification(id){
     if(box.busy)return
     box.busy=readAll.disabled=true
     status.textContent=''
-    const ticket=toastTimer
     try{
-      const response=await post('/account',{op:'channelReadAll',viewer,channel:id},{signal:AbortSignal.timeout(10000)})
-      if(!response.ok)throw Error(await response.text()||'无法标为已读')
-      const updated=await response.json()
-      if(accountState.me?.id!==viewer)return
-      const saved=accountState.spaces.find(item=>item.id===space.id)?.channels.find(item=>item.id===id)
-      if(saved&&(saved.readVersion===undefined||updated.readVersion>=saved.readVersion))Object.assign(saved,updated)
-      rosterRequest++
-      if(current?.channel===id&&current.key&&updated.readVersion>=current.readVersion){
-        if(updated.readVersion>current.readVersion||updated.through>=current.through){
-          Object.assign(current,updated)
-          updateUnread(current)
-          current.firstUnread=current.log.find(message=>message.mid>current.through&&!message.removed&&
-            message.author!==viewer)?.mid??null
-          render()
-        }
-      }
-      if(activeSpace()?.id===space.id)filterChannels()
-      dismissReadToast('channel:'+id,ticket)
+      await readAllChannel(id,space.id)
       status.textContent='已全部标为已读'
-      refreshRoster()
     }catch(error){status.textContent=error.message}
     finally{box.busy=readAll.disabled=false}
   }

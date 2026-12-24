@@ -649,6 +649,12 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   const unreadChannel=await (await a.page(otherSession.key,{unread:true})).json()
   assert.equal(unreadChannel.firstUnread,latest.mid)
   assert.equal(unreadChannel.hasNewer,false)
+  const inbox={op:'unreadInbox',viewer:alice}
+  const beforeClear=(await a.api(inbox)).items
+  assert.ok(beforeClear.some(item=>item.kind==='dm'&&item.id===bob&&item.unread===1))
+  assert.ok(beforeClear.some(item=>item.kind==='channel'&&item.id===channel&&item.mentions===1))
+  await outsider.api(inbox,401)
+  assert.deepEqual((await outsider.api({...inbox,viewer:other})).items,[])
   const clearChannel={op:'channelReadAll',viewer:alice,channel}
   await outsider.api({...clearChannel,viewer:other},403)
   const allChannel=await a.api(clearChannel)
@@ -656,6 +662,9 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   assert.equal(allChannel.unread,0)
   assert.equal(allChannel.mentions,0)
   assert.equal(allChannel.firstUnread,null)
+  const afterClear=(await a.api(inbox)).items
+  assert.ok(!afterClear.some(item=>item.id===channel))
+  assert.ok(afterClear.some(item=>item.kind==='dm'&&item.id===bob))
   assert.equal((await a.api(ab)).contacts.find(p=>p.id===bob).unread,1)
   assert.equal((await post('/event',{key,type:'chat',text:'清除后收到的频道消息'})).status,204)
   assert.equal((await ownerCounts()).unread,1)

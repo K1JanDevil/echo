@@ -497,6 +497,30 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       pair,sender,mark.marked)
     return {...counts,...mark}
   }
+  function unreadInbox(id,device){
+    const {login}=profile(id)
+    const channels=all(`SELECT c.id,c.space,c.label,s.label AS spaceLabel,m.role,a.mode AS access
+      FROM members m JOIN spaces s ON s.id=m.space JOIN channels c ON c.space=s.id
+      LEFT JOIN channel_access a ON a.channel=c.id WHERE m.account=?
+      ORDER BY m.rowid,c.rowid`,id)
+    const items=[]
+    for(const channel of channels){
+      if(!canReadChannel(channel.id,channel.role,channel.access,device))continue
+      const counts=unreadCounts(login,channel.id,readThrough(channel.id,id),id)
+      if(counts.unread)items.push({kind:'channel',id:channel.id,space:channel.space,
+        label:channel.label,detail:channel.spaceLabel,unread:counts.unread,mentions:counts.mentions})
+    }
+    const friends=all(`SELECT l.pair,a.id,COALESCE(NULLIF(p.alias,''),a.nick) AS label
+      FROM links l JOIN accounts a ON a.id=CASE WHEN l.sender=? THEN l.recipient ELSE l.sender END
+      LEFT JOIN contact_settings p ON p.pair=l.pair AND p.owner=?
+      WHERE l.accepted=1 AND ? IN (l.sender,l.recipient)
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.pair=l.pair) ORDER BY a.nick,a.id`,id,id,id)
+    for(const friend of friends){
+      const {unread}=privateUnread(friend.pair,id,friend.id)
+      if(unread)items.push({kind:'dm',id:friend.id,label:friend.label,detail:'私信',unread})
+    }
+    return {items}
+  }
   function advancePrivateRead(pair,id,sender,through){
     run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND unread=1 AND id<=?',pair,sender,through)
     clearUnreadMark('pair',pair,id,through)
@@ -547,12 +571,14 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function readThrough(key,id){
     return get('SELECT through FROM channel_reads WHERE channel=? AND account=?',key,id)?.through||0
   }
+  function canReadChannel(key,rank,access,device){
+    return rank!=='member'||!access||access==='password'&&live.inChannel?.(key,device)
+  }
   function markChannelAllRead(key,id,device){
     const room=get('SELECT space FROM channels WHERE id=?',key)
     const rank=room&&role(room.space,id)
     check(rank,'无法访问此频道',403)
-    const access=policy(key)
-    check(rank!=='member'||!access||access.mode==='password'&&live.inChannel?.(key,device),'无法访问此频道',403)
+    check(canReadChannel(key,rank,policy(key)?.mode,device),'无法访问此频道',403)
     return changeReadProgress(()=>{
       const last=get('SELECT max(id) AS last FROM messages WHERE channel=?',key).last||0
       const through=Math.max(last,readThrough(key,id))
@@ -866,6 +892,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(op==='channelReadAll'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
       return markChannelAllRead(field(data.channel,24),id,active.device)
+    }
+    if(op==='unreadInbox'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      return unreadInbox(id,active.device)
     }
     if(op==='storage'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)

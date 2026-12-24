@@ -119,6 +119,19 @@ function openFriends(){
   contactRows()
   refreshFriends(true)
 }
+async function readAllPrivate(id){
+  const ticket=toastTimer
+  const result=await socialRequest({action:'markAllRead',target:id})
+  const contact=contacts.find(item=>item.id===id&&item.status==='friend')
+  if(contact){
+    revision++
+    contact.unread=result.unread
+    updateBadge()
+    contactRows()
+  }
+  dismissReadToast('dm:'+id,ticket)
+  refreshFriends(true)
+}
 function contactOptions(id){
   const p=contacts.find(c=>c.id===id&&c.status==='friend')
   if(!p)return
@@ -145,19 +158,9 @@ function contactOptions(id){
     box.busy=readAll.disabled=true
     const status=box.querySelector('[role=alert]')
     status.textContent=''
-    const ticket=toastTimer
     try{
-      const result=await socialRequest({action:'markAllRead',target:id})
-      const contact=contacts.find(item=>item.id===id&&item.status==='friend')
-      if(contact){
-        revision++
-        contact.unread=result.unread
-        updateBadge()
-        contactRows()
-      }
-      dismissReadToast('dm:'+id,ticket)
+      await readAllPrivate(id)
       status.textContent='已全部标为已读'
-      refreshFriends(true)
     }catch(error){status.textContent=error.message}
     finally{box.busy=readAll.disabled=false}
   }

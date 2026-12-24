@@ -400,6 +400,18 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 #presenceEditor label,#notifyEditor label{display:block;margin:16px 0 4px}
 #presenceEditor select,#presenceEditor input,#notifyEditor select{display:block;width:100%;margin:7px 0}
 .readAllAction{margin-top:8px;color:var(--accent-ink);background:var(--accent-soft)}
+#unreadInbox{width:min(570px,94vw)}
+.inboxFilters{flex-wrap:wrap;margin:12px 0;gap:4px}
+.inboxFilters [aria-pressed=true]{color:var(--accent-ink);background:var(--accent-soft)}
+.inboxItems{max-height:55dvh;overflow:auto}
+.inboxItem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:10px 4px;border-top:1px solid var(--line)}
+.inboxName,.inboxUnread{overflow-wrap:anywhere}
+.inboxName small,.inboxUnread small{display:block}
+.inboxUnread{text-align:right;font-size:12px;color:var(--sub)}
+.inboxUnread small{color:var(--accent-ink)}
+.inboxActions{grid-column:1/-1;flex-wrap:wrap;gap:4px}
+.inboxActions button{padding:5px 8px;font-size:12px}
+.inboxStatus:empty{display:none}
 .signature{overflow-wrap:anywhere;margin-top:4px}
 
 /* Channels, roster, moderation */
