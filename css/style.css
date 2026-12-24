@@ -399,6 +399,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .statusLabel.busy::before{background:#e5525a}
 #presenceEditor label,#notifyEditor label{display:block;margin:16px 0 4px}
 #presenceEditor select,#presenceEditor input,#notifyEditor select{display:block;width:100%;margin:7px 0}
+.readAllAction{margin-top:8px;color:var(--accent-ink);background:var(--accent-soft)}
 .signature{overflow-wrap:anywhere;margin-top:4px}
 
 /* Channels, roster, moderation */

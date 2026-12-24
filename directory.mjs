@@ -285,11 +285,16 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           const applied=changeReadProgress(()=>{
             const mark=unreadMark('pair',pair,id)
             if(mark.readVersion!==(data.readVersion??0))return false
-            run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND id<=?',pair,target,data.through)
-            clearUnreadMark('pair',pair,id,data.through)
+            advancePrivateRead(pair,id,target,data.through)
             return true
           })
           if(!applied)return {stale:true}
+        }else if(action==='markAllRead'){
+          return changeReadProgress(()=>{
+            const through=get('SELECT max(id) AS through FROM private_messages WHERE pair=?',pair).through||0
+            advancePrivateRead(pair,id,target,through)
+            return privateUnread(pair,id,target)
+          })
         }else if(action==='markUnread'){
           return setUnreadMark('pair',pair,id,data.mid,()=>{
             run('UPDATE private_messages SET unread=(id>=?) WHERE pair=? AND sender=? AND unread IS NOT (id>=?)',
@@ -492,6 +497,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       pair,sender,mark.marked)
     return {...counts,...mark}
   }
+  function advancePrivateRead(pair,id,sender,through){
+    run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND unread=1 AND id<=?',pair,sender,through)
+    clearUnreadMark('pair',pair,id,through)
+  }
   const unreadMarkTable=scope=>scope==='channel'?'channel_unread_marks':'private_unread_marks'
   function unreadMark(scope,key,id){
     return get(`SELECT marked,readVersion FROM ${unreadMarkTable(scope)} WHERE ${scope}=? AND account=?`,key,id)||
@@ -537,6 +546,23 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   }
   function readThrough(key,id){
     return get('SELECT through FROM channel_reads WHERE channel=? AND account=?',key,id)?.through||0
+  }
+  function markChannelAllRead(key,id,device){
+    const room=get('SELECT space FROM channels WHERE id=?',key)
+    const rank=room&&role(room.space,id)
+    check(rank,'无法访问此频道',403)
+    const access=policy(key)
+    check(rank!=='member'||!access||access.mode==='password'&&live.inChannel?.(key,device),'无法访问此频道',403)
+    return changeReadProgress(()=>{
+      const last=get('SELECT max(id) AS last FROM messages WHERE channel=?',key).last||0
+      const through=Math.max(last,readThrough(key,id))
+      if(last){
+        run(`INSERT INTO channel_reads(channel,account,through) VALUES(?,?,?)
+          ON CONFLICT(channel,account) DO UPDATE SET through=excluded.through`,key,id,through)
+        clearUnreadMark('channel',key,id,through)
+      }
+      return {through,...unreadCounts(profile(id).login,key,through,id)}
+    })
   }
   function markRead(key,id,through,readVersion=0){
     if(!key||!id||!Number.isSafeInteger(through))return 400
@@ -836,6 +862,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       if(mode==='default')run('DELETE FROM channel_notifications WHERE channel=? AND account=?',channel,id)
       else run('INSERT OR REPLACE INTO channel_notifications VALUES(?,?,?)',channel,id,mode)
       return {mode}
+    }
+    if(op==='channelReadAll'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      return markChannelAllRead(field(data.channel,24),id,active.device)
     }
     if(op==='storage'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)

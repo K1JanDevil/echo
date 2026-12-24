@@ -10,11 +10,7 @@ function loginNotice(alert){
   for(const badge of document.querySelectorAll('.securityLink span'))badge.hidden=!alert
   if(changed&&dlg.open)$('#securityPanel')?.refreshDevices?.()
   if(!fresh)return
-  const toast=$('#alertToast')
-  toast.textContent='账号有新登录，请在「账号安全」中确认'
-  toast.hidden=false
-  clearTimeout(toastTimer)
-  toastTimer=setTimeout(()=>{toast.hidden=true},6000)
+  showAlertToast('账号有新登录，请在「账号安全」中确认',{duration:6000})
   if(!prefs.quiet)window.echoDesktop?.notify()
 }
 function signedOut(){

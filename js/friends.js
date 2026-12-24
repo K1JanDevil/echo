@@ -125,6 +125,7 @@ function contactOptions(id){
   const box=document.createElement('dialog')
   box.id='contactOptions'
   box.innerHTML=`<h3>好友设置</h3><p>${esc(p.nick)} · @${esc(p.login)}</p>
+    <button class="readAllAction" type="button">全部标为已读</button>
     <form><label>好友备注<input name="alias" placeholder="仅自己可见，留空恢复昵称" maxlength="24"></label>
     <label>好友分组<input name="group" maxlength="16" list="friendGroups" placeholder="选择或输入新分组，留空移出"></label>
     <datalist id="friendGroups">${friendGroups().map(g=>'<option value="'+esc(g)+'"></option>').join('')}</datalist>
@@ -138,6 +139,28 @@ function contactOptions(id){
   form.elements.muted.checked=p.muted
   box.querySelector('.cancel').onclick=()=>box.close()
   box.querySelector('.block').onclick=()=>save('block')
+  const readAll=box.querySelector('.readAllAction')
+  readAll.onclick=async()=>{
+    if(box.busy)return
+    box.busy=readAll.disabled=true
+    const status=box.querySelector('[role=alert]')
+    status.textContent=''
+    const ticket=toastTimer
+    try{
+      const result=await socialRequest({action:'markAllRead',target:id})
+      const contact=contacts.find(item=>item.id===id&&item.status==='friend')
+      if(contact){
+        revision++
+        contact.unread=result.unread
+        updateBadge()
+        contactRows()
+      }
+      dismissReadToast('dm:'+id,ticket)
+      status.textContent='已全部标为已读'
+      refreshFriends(true)
+    }catch(error){status.textContent=error.message}
+    finally{box.busy=readAll.disabled=false}
+  }
   form.onsubmit=e=>{e.preventDefault();save('settings')}
   async function save(action){
     if(box.busy)return
@@ -284,7 +307,7 @@ async function refreshFriends(force=false){
       const reading=conversation===c.id&&readingChat($('#thread'))
       return previous&&!c.muted&&c.unread>previous.unread&&!reading
     })
-    if(newMessage)notifyChat('dm',newMessage.alias||newMessage.nick)
+    if(newMessage)notifyChat('dm',newMessage.alias||newMessage.nick,false,false,newMessage.id)
     const friends=new Set(result.contacts.filter(c=>c.status==='friend').map(c=>'dm:'+c.id))
     for(const key of chatDrafts.keys())if(key.startsWith('dm:')&&!friends.has(key))chatDrafts.delete(key)
     updateContacts(result)

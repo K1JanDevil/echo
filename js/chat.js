@@ -648,11 +648,7 @@ function messageTools(area,form,tools,target,room){
         if(area.isConnected&&dlg.open){
           dlg.close()
           box.close()
-          const toast=$('#alertToast')
-          toast.textContent='已标为未读，下次打开时从这里继续'
-          toast.hidden=false
-          clearTimeout(toastTimer)
-          toastTimer=setTimeout(()=>{toast.hidden=true},3500)
+          showAlertToast('已标为未读，下次打开时从这里继续')
         }
       }catch(error){
         box.querySelector('[role=alert]').textContent=error.message

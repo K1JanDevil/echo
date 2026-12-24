@@ -65,6 +65,10 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       }
     },
     count(channel){return rooms.get('channel:'+channel)?.members.size||0},
+    inChannel(channel,device){
+      const members=rooms.get('channel:'+channel)?.members
+      return [...members?.values()||[]].some(member=>member.device===device)
+    },
     list(channel,manager,byAccount){
       const peers=rooms.get('channel:'+channel)?.members
       return Array.from(peers?.values()||[],({account,user})=>({
