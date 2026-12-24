@@ -178,9 +178,15 @@ sudo bash echo-src/deploy/install.sh voice.example.org
 - 个人资料中可选择最大 5 MB 的 JPEG、PNG 或 WebP。浏览器居中裁剪，转换为 128 × 128 JPEG 缩略图后提交，也可恢复首字头像。固定频道、好友及服务器成员列表使用该头像。
 - 双浏览器测试使用合成画布、模拟麦克风和合成头像，覆盖视频帧、停止观看、同时传输音频、音量阈值、网络统计、头像同步和信令中断后重新入房。实际桌面选择器、移动真机和公网丢包环境未测试。
 
+## 桌面版连接的服务器
+
+桌面版默认连接 `https://echo.createdreambr.com`，此时不会启动本机服务。右键托盘图标 →「服务器：…」可以改成其他 HTTPS 地址，或填「本机」使用这台电脑上的服务和数据库，「恢复默认」填回默认地址。切换前需要先退出语音。各服务器的账号、聊天记录、登录状态和网页偏好互相独立。连不上时窗口标题会提示，并每 5 秒自动重试。
+
+选择保存在数据目录的 `server.txt`。导入数据只替换本机数据库，需要先切换到「本机」。下文提到的本机端口 8792 和本机数据库，只在选择「本机」时使用。
+
 ## Windows 安装版
 
-运行 `desktop\dist\Echo-Setup-0.14.3-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
+运行 `desktop\dist\Echo-Setup-0.15.0-x64.exe`，按中文向导安装。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\EchoSpeaking`，创建开始菜单入口，可选桌面快捷方式。安装包内置 Node.js 24.22.3 x64，无需项目目录。需要 Windows 10/11 x64、.NET Framework 4.6.2 或更高版本及 Microsoft Edge WebView2 Runtime。缺少 WebView2 时安装向导会提示获取运行时。安装包尚未代码签名，旁边的 `.sha256` 文件供校验。
 
 安装版首次启动使用独立空库，开发版账号不会自动出现。数据库位于 `%LOCALAPPDATA%\EchoSpeaking\Installed\echo.sqlite`，浏览器资料及设置也在 Installed 目录中。安装包不含开发数据库和个人设置。两个版本都使用本机端口 8792，启动另一个版本前请从托盘退出当前 Echo。
 
@@ -194,7 +200,7 @@ sudo bash echo-src/deploy/install.sh voice.example.org
 
 0.1.0 需要先手动安装新版。右键安装版托盘图标 →「自动更新设置…」，选择本地 `desktop\dist` 或输入 HTTPS 更新目录。留空关闭自动检查。尚未设置公共更新地址。客户端启动时和每 6 小时检查一次，也可以选择「检查更新」。正在语音时跳过检查。发现新版后询问，确认后下载并校验，通过后退出、运行安装包并重新打开。若下载时进入语音则取消本轮安装，退出通话后可手动重试。
 
-发布者使用 `desktop\package.ps1 -Version 0.14.3` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
+发布者使用 `desktop\package.ps1 -Version 0.15.0` 构建时会生成签名的 `latest.json`。发布时先放置对应版本的 EXE，再放置清单，更新源应直接提供文件，不使用重定向。安装版通过随包的 `release.pub` 验证 Ed25519 签名，再核对文件大小和 SHA-256。此签名用于 Echo 内部更新，EXE 尚无 Windows 代码签名。请单独安全备份本机 `desktop\signing\release.pem`，不要发布或提交私钥。构建同一发布系列必须恢复原私钥。新建独立发行系列才使用 `node desktop/release.mjs init` 生成全新密钥对，已有公钥或私钥时会拒绝覆盖。换钥后原客户端需手动安装带新公钥的版本。
 
 手动更新时先从托盘退出 Echo，再运行新版安装包。通过 Windows「已安装的应用」卸载，保留用户数据，移除快捷方式及指向本安装路径的自启动项。备份时先退出应用，再复制整个 Installed 目录。
 
@@ -202,10 +208,10 @@ sudo bash echo-src/deploy/install.sh voice.example.org
 
 ```powershell
 node --test desktop/test-maintenance.mjs
-.\desktop\package.ps1 -Version 0.14.3
-.\desktop\test-installer.ps1 -Version 0.14.3
+.\desktop\package.ps1 -Version 0.15.0
+.\desktop\test-installer.ps1 -Version 0.15.0
 # 若本地保留了 0.12.0 安装包及其校验文件，还可测试跨版本升级
-.\desktop\test-installer.ps1 -FromVersion 0.14.2 -Version 0.14.3
+.\desktop\test-installer.ps1 -FromVersion 0.14.3 -Version 0.15.0
 ```
 
 安装测试会在临时目录执行两次安装、运行桌面自检、使用独立测试库验证账号保留，然后卸载。测试会临时创建当前用户的快捷方式与卸载记录。检测到已有安装或同名快捷方式时会中止。

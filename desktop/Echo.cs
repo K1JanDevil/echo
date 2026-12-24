@@ -60,6 +60,12 @@ partial class Echo : Form {
   readonly Floating overlay=new Floating();
   readonly Timer release=new Timer{Interval=40};
   readonly bool test;
+  const string DefaultServer="https://echo.createdreambr.com/";
+  static readonly string ServerFile=Path.Combine(Data,"server.txt");
+  readonly Timer retry=new Timer{Interval=5000};
+  readonly ToolStripMenuItem serverItem=new ToolStripMenuItem("服务器…");
+  string server=""; // empty means the service on this computer
+  bool connecting=true;
   string shortcuts="MDOV";
   readonly ToolStripMenuItem micItem=new ToolStripMenuItem();
   readonly ToolStripMenuItem deafItem=new ToolStripMenuItem();
@@ -85,6 +91,11 @@ partial class Echo : Form {
     Size=new Size(1170,820); BackColor=Color.FromArgb(236,242,252);
     Controls.Add(web);
     if(test){ShowInTaskbar=false;Opacity=0;overlay.Opacity=0;}
+    if(!test){
+      server=DefaultServer;
+      try{if(File.Exists(ServerFile))server=ParseServer(File.ReadAllText(ServerFile))??DefaultServer;}
+      catch(IOException){}catch(UnauthorizedAccessException){}
+    }
     var menu=new ContextMenuStrip();
     menu.Items.Add("打开 Echo",null,(o,e)=>Restore());
     menu.Items.Add(new ToolStripSeparator());
@@ -96,7 +107,7 @@ partial class Echo : Form {
     deafItem.Click+=(o,e)=>Command("deaf");
     menu.Items.Add(micItem);menu.Items.Add(deafItem);
     menu.Items.Add("停止共享",null,(o,e)=>Command("stop"));
-    menu.Items.Add(floating);menu.Items.Add(keys);menu.Items.Add(startup);
+    menu.Items.Add(floating);menu.Items.Add(keys);menu.Items.Add(startup);menu.Items.Add(serverItem);
 #if PACKAGED
     if(!test)MaintenanceMenu(menu);
 #endif
@@ -111,6 +122,7 @@ partial class Echo : Form {
       var file=Path.Combine(Data,"no-keys");
       if(keys.Checked)File.Delete(file);else File.WriteAllText(file,"disabled");
     };
+    serverItem.Click+=(o,e)=>ChooseServer();
     startup.Checked=IsStartup();
     startup.Click+=(o,e)=>ChangeStartup();
     tray.Icon=Icon;tray.Text="Echo · 未加入语音";tray.ContextMenuStrip=menu;
@@ -122,6 +134,53 @@ partial class Echo : Form {
     overlay.UpdateState("Echo",state,"",false);
     Shown+=Start;
     Resize+=(o,e)=>{if(ready&&WindowState==FormWindowState.Minimized)ToTray();};
+  }
+  // Returns "" for this computer, an origin ending in "/" for a server, or null when invalid.
+  static string ParseServer(string value){
+    value=value.Trim();
+    if(value==""||value=="本机")return "";
+    if(value.IndexOf("://")<0)value="https://"+value;
+    Uri uri;
+    if(!Uri.TryCreate(value,UriKind.Absolute,out uri)||uri.Scheme!="https"||uri.Host==""||
+      uri.UserInfo!=""||uri.AbsolutePath!="/"||uri.Query!=""||uri.Fragment!="")return null;
+    return uri.GetLeftPart(UriPartial.Authority).Replace(uri.Host,uri.IdnHost)+"/";
+  }
+  async void ChooseServer(){
+    if(!ready||connecting)return;
+    if(inRoom){MessageBox.Show("请先退出语音，再切换服务器。","Echo");return;}
+    string next;
+    using(var box=new Form{Text="Echo · 服务器",ClientSize=new Size(450,150),StartPosition=FormStartPosition.CenterScreen,
+      FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+      var address=new TextBox{Left=16,Top=62,Width=418,Text=server==""?"本机":server};
+      var reset=new Button{Text="恢复默认",Left=16,Top=106,Width=92,Height=28};
+      var save=new Button{Text="连接",Left=252,Top=106,Width=84,Height=28,DialogResult=DialogResult.OK};
+      var cancel=new Button{Text="取消",Left=350,Top=106,Width=84,Height=28,DialogResult=DialogResult.Cancel};
+      box.Controls.Add(new Label{Left=16,Top=14,Width=418,Height=42,Text="填写服务器的 HTTPS 地址，或填“本机”使用这台电脑上的服务。\n两边的账号和聊天记录各自独立。"});
+      box.Controls.AddRange(new Control[]{address,reset,save,cancel});
+      box.AcceptButton=save;box.CancelButton=cancel;
+      reset.Click+=(o,e)=>address.Text=DefaultServer;
+      if(box.ShowDialog()!=DialogResult.OK||quitting)return;
+      next=ParseServer(address.Text);
+    }
+    if(next==null){MessageBox.Show("请填写 HTTPS 地址，例如 https://voice.example.org","Echo");return;}
+    if(inRoom||connecting||next==server)return;
+    var previous=server;
+    connecting=true;
+    try{
+      string error=null;
+      server=next;
+      try{
+        await Connect();
+        File.WriteAllText(ServerFile,server==""?"本机":server);
+      }catch(Exception e){error=e.Message;}
+      if(error!=null&&!quitting){
+        MessageBox.Show(error,"无法切换服务器");
+        server=previous;
+        await Connect();
+      }
+      if(!quitting)Restore();
+    }catch(Exception e){if(!quitting)MessageBox.Show(e.Message,"无法连接服务器");}
+    finally{connecting=false;}
   }
   string StartupCommand {get{return "\""+Application.ExecutablePath+"\" --tray";}}
   bool IsStartup(){
@@ -237,32 +296,50 @@ partial class Echo : Form {
       tray.Text="Echo · "+(ringing.Length>0?"好友来电":voice)+(sharing?" · 共享中":"");
     }catch(ArgumentException){}catch(InvalidOperationException){}catch(System.Collections.Generic.KeyNotFoundException){}catch(InvalidCastException){}
   }
+  async Task<string> StartHost(){
+#if PACKAGED
+    var node=Path.Combine(Base,"node.exe");
+    if(!File.Exists(node))throw new Exception("缺少内置运行环境，请重新安装 Echo。");
+#else
+    var node=File.ReadAllText(Path.Combine(Base,"node-path.txt")).Trim();
+    if(!File.Exists(node))node="node.exe";
+#endif
+    var psi=new ProcessStartInfo(node,"desktop/host.mjs"+(test?" --self-test":"")){
+      WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
+      RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
+    };
+#if PACKAGED
+    psi.EnvironmentVariables["ECHO_DESKTOP_DB"]=Path.Combine(Data,"echo.sqlite");
+    psi.EnvironmentVariables.Remove("NODE_OPTIONS");
+    psi.EnvironmentVariables.Remove("NODE_PATH");
+#endif
+    host=Process.Start(psi);
+    host.ErrorDataReceived+=(o,e)=>{if(test&&e.Data!=null)Log(e.Data);};
+    host.BeginErrorReadLine();
+    var line=host.StandardOutput.ReadLineAsync();
+    if(await Task.WhenAny(line,Task.Delay(12000))!=line)throw new Exception("服务启动超时");
+    int port;
+    if(!int.TryParse(await line,out port))throw new Exception("无法启动本地服务。请检查数据目录是否可写、端口 8792 是否被占用。");
+    return "http://127.0.0.1:"+port+"/";
+  }
+  void StopHost(){
+    if(host!=null&&!host.HasExited){
+      host.StandardInput.Close();
+      if(!host.WaitForExit(2000))host.Kill();
+    }
+    host=null;
+  }
+  async Task Connect(){
+    retry.Stop();
+    armed=inRoom=false;Bind();
+    StopHost();
+    origin=server==""?await StartHost():server;
+    if(quitting){StopHost();return;}
+    serverItem.Text="服务器："+(server==""?"本机":new Uri(server).Authority)+"…";
+    web.CoreWebView2.Navigate(origin);
+  }
   async void Start(object sender,EventArgs args){
     try{
-#if PACKAGED
-      var node=Path.Combine(Base,"node.exe");
-      if(!File.Exists(node))throw new Exception("缺少内置运行环境，请重新安装 Echo。");
-#else
-      var node=File.ReadAllText(Path.Combine(Base,"node-path.txt")).Trim();
-      if(!File.Exists(node))node="node.exe";
-#endif
-      var psi=new ProcessStartInfo(node,"desktop/host.mjs"+(test?" --self-test":"")){
-        WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
-        RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
-      };
-#if PACKAGED
-      psi.EnvironmentVariables["ECHO_DESKTOP_DB"]=Path.Combine(Data,"echo.sqlite");
-      psi.EnvironmentVariables.Remove("NODE_OPTIONS");
-      psi.EnvironmentVariables.Remove("NODE_PATH");
-#endif
-      host=Process.Start(psi);
-      host.ErrorDataReceived+=(o,e)=>{if(test&&e.Data!=null)Log(e.Data);};
-      host.BeginErrorReadLine();
-      var line=host.StandardOutput.ReadLineAsync();
-      if(await Task.WhenAny(line,Task.Delay(12000))!=line)throw new Exception("服务启动超时");
-      int port;
-      if(!int.TryParse(await line,out port))throw new Exception("无法启动本地服务。请检查数据目录是否可写、端口 8792 是否被占用。");
-      origin="http://127.0.0.1:"+port+"/";
       var folder=test?Path.Combine(Path.GetTempPath(),"echo-webview-"+Guid.NewGuid()):Path.Combine(Data,"WebView");
       var env=await CoreWebView2Environment.CreateAsync(null,folder);
       if(quitting)return;
@@ -273,11 +350,19 @@ partial class Echo : Form {
       core.Settings.IsStatusBarEnabled=false;
       core.ContainsFullScreenElementChanged+=(o,e)=>SetFullscreen(core.ContainsFullScreenElement);
       core.NavigationStarting+=(o,e)=>{if(e.Uri!=origin&&!e.Uri.StartsWith(origin+"#"))e.Cancel=true;};
+      core.NavigationCompleted+=(o,e)=>{
+        bool failed=!e.IsSuccess&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled;
+        Text=failed?"Echo · 连接不上服务器，正在重试":"Echo · 语音空间";
+        if(failed)retry.Start();
+      };
+      retry.Tick+=(o,e)=>{retry.Stop();if(!quitting)core.Navigate(origin);};
       core.NewWindowRequested+=(o,e)=>e.Handled=true;
       core.WebMessageReceived+=StateMessage;
       await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(Root,"desktop","bridge.js")));
       ready=true;tray.Visible=!test;Bind();
-      core.Navigate(origin);
+      await Connect();
+      connecting=false;
+      if(quitting)return;
 #if PACKAGED
       if(!test)StartUpdates();
 #endif
@@ -298,6 +383,11 @@ partial class Echo : Form {
     throw new Exception("Timeout: "+expr);
   }
   async Task Smoke(){
+    if(ParseServer(" Voice.example.org ")!="https://voice.example.org/"||ParseServer("https://a.example:8443")!="https://a.example:8443/"||
+      ParseServer("本机")!=""||ParseServer(DefaultServer)!=DefaultServer)throw new Exception("server address");
+    foreach(var bad in new[]{"http://a.example","https://u:p@a.example","https://a.example/x","https://a.example/?q=1","https://a.example/#r","ftp://a.example","https://"})
+      if(ParseServer(bad)!=null)throw new Exception("accepted server address "+bad);
+    Log("PASS: server address validation");
 #if PACKAGED
     var feed=Environment.GetEnvironmentVariable("ECHO_TEST_FEED");
     if(!String.IsNullOrEmpty(feed)){
@@ -347,12 +437,9 @@ partial class Echo : Form {
     if(!quitting&&ready&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;ToTray();return;}
     quitting=true;
     keys.Checked=false;Bind();release.Dispose();
-    tray.Visible=false;tray.Dispose();overlay.Dispose();web.Dispose();
+    retry.Dispose();tray.Visible=false;tray.Dispose();overlay.Dispose();web.Dispose();
     if(test&&File.Exists(KeyFile))File.Delete(KeyFile);
-    if(host!=null&&!host.HasExited){
-      host.StandardInput.Close();
-      if(!host.WaitForExit(2000))host.Kill();
-    }
+    StopHost();
     base.OnFormClosing(e);
   }
   [STAThread] static void Main(string[] args){

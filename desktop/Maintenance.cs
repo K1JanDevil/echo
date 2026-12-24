@@ -37,6 +37,7 @@ partial class Echo {
   void MaintenanceMenu(ContextMenuStrip menu){
     menu.Items.Add(new ToolStripSeparator());
     menu.Items.Add("导入数据或恢复备份…",null,(o,e)=>{
+      if(server!=""){MessageBox.Show("导入只替换这台电脑上的数据。请先在托盘菜单「服务器」里切换到“本机”。","Echo");return;}
       if(inRoom||busy){MessageBox.Show("请先退出语音并等待更新检查结束。");return;}
       using(var picker=new OpenFileDialog{Title="选择可信的 Echo 数据库或备份",Filter="Echo 数据库|*.sqlite;*.db"}){
         if(picker.ShowDialog()!=DialogResult.OK||quitting)return;
