@@ -87,6 +87,16 @@ async function testCall(){
     const {testWeakNetwork}=await import('./test-weak-network.mjs')
     return testWeakNetwork(a,b,wait)
   }
+  await b.resize(1170,760)
+  await b("lobby('服务器口令不正确，请重试')")
+  assert.ok(await b("$('.lobby .entry').getBoundingClientRect().bottom<=innerHeight"))
+  await b.resize(320,640)
+  await b("showAlertToast('W'.repeat(24)+' 发来私信')")
+  assert.ok(await b(`(()=>{
+    const toast=$('#alertToast'),rect=toast.getBoundingClientRect()
+    return !toast.hidden&&rect.left>=0&&rect.right<=innerWidth&&toast.scrollWidth<=toast.clientWidth
+  })()`))
+  await b("$('#alertToast').hidden=true;lobby()")
   await a(`$('#openPrefs').click();{
     const f=$('#preferences').elements
     f.appearance.value='dark';f.quiet.checked=true;f.pttKey.value='K';f.volume.value=23;f.reduce.checked=true
