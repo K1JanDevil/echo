@@ -16,16 +16,21 @@ function openInbox(){
       <button type="button" data-filter="mentions" aria-pressed="false">@我</button>
       <button type="button" data-filter="channel" aria-pressed="false">频道</button>
       <button type="button" data-filter="dm" aria-pressed="false">私信</button>
+    </div>
+    <div class="line inboxToolbar">
+      <button type="button" class="readAllAction" data-action="readAll" disabled>一键全部已读</button>
       <button type="button" class="push" data-action="refresh">刷新</button>
     </div>
     <div class="inboxItems" aria-label="未读会话"></div>
     <p class="inboxStatus" role="status">正在读取未读会话…</p>`
   const list=box.querySelector('.inboxItems'),status=box.querySelector('.inboxStatus')
+  const bulk=box.querySelector('[data-action=readAll]')
   let items=[],filter='all',request,busy=false,rendered
   const active=()=>box.open&&accountState.me?.id===viewer
 
   function draw(){
     const matches=items.filter(item=>filter==='all'||filter==='mentions'&&item.mentions>0||filter===item.kind)
+    bulk.disabled=busy||!matches.length
     const rows=matches.map(item=>{
       const label=esc(item.label)
       const joined=item.kind==='channel'&&current?.channel===item.id&&current.key
@@ -53,6 +58,41 @@ function openInbox(){
     }
   }
 
+  async function readCurrentFilter(){
+    if(busy||bulk.disabled)return
+    busy=bulk.disabled=true
+    const filters=box.querySelectorAll('[data-filter]')
+    for(const button of filters)button.disabled=true
+    request?.abort()
+    request=null
+    status.textContent='正在标为已读…'
+    const ticket=toastTimer
+    try{
+      const response=await post('/account',{op:'inboxReadAll',viewer,filter},{signal:AbortSignal.timeout(10000)})
+      if(!response.ok)throw Error(await response.text()||'无法全部标为已读')
+      const result=await response.json()
+      if(accountState.me?.id!==viewer)return
+      applyChannelReadStates(result.cleared.filter(item=>item.kind==='channel'))
+      applyPrivateReadStates(result.cleared.filter(item=>item.kind==='dm'))
+      for(const item of result.cleared)dismissReadToast(item.kind+':'+item.id,ticket)
+      if(active()){
+        items=result.items
+        const count=result.cleared.length
+        status.textContent=count?`已将 ${count} 个会话标为已读`:'当前筛选已没有未读会话'
+      }
+    }catch(error){
+      if(active())status.textContent=error.message
+    }finally{
+      busy=false
+      if(active()){
+        for(const button of filters)button.disabled=false
+        draw()
+        box.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+        refresh()
+      }
+    }
+  }
+
   async function refresh(manual=false){
     if(request||busy||!active())return
     const controller=new AbortController()
@@ -77,6 +117,7 @@ function openInbox(){
   async function actOnItem(item,action,button){
     if(busy)return
     busy=button.disabled=true
+    bulk.disabled=true
     request?.abort()
     request=null
     try{
@@ -114,7 +155,10 @@ function openInbox(){
       if(active())status.textContent=error.message
     }finally{
       busy=button.disabled=false
-      if(action==='read'&&active())refresh()
+      if(active()){
+        draw()
+        if(action==='read')refresh()
+      }
     }
   }
 
@@ -124,6 +168,7 @@ function openInbox(){
     const {action,filter:mode}=button.dataset
     if(action==='close')return box.close()
     if(action==='refresh')return refresh(true)
+    if(action==='readAll')return readCurrentFilter()
     if(mode){
       filter=mode
       for(const tab of box.querySelectorAll('[data-filter]'))tab.setAttribute('aria-pressed',String(tab===button))

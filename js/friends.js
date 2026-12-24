@@ -122,14 +122,18 @@ function openFriends(){
 async function readAllPrivate(id){
   const ticket=toastTimer
   const result=await socialRequest({action:'markAllRead',target:id})
-  const contact=contacts.find(item=>item.id===id&&item.status==='friend')
-  if(contact){
-    revision++
-    contact.unread=result.unread
-    updateBadge()
-    contactRows()
-  }
+  applyPrivateReadStates([{id,unread:result.unread}])
   dismissReadToast('dm:'+id,ticket)
+}
+function applyPrivateReadStates(states){
+  if(!states.length)return
+  revision++
+  for(const {id,unread} of states){
+    const contact=contacts.find(item=>item.id===id&&item.status==='friend')
+    if(contact)contact.unread=unread
+  }
+  updateBadge()
+  contactRows()
   refreshFriends(true)
 }
 function contactOptions(id){

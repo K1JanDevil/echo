@@ -71,19 +71,29 @@ async function readAllChannel(id,spaceId){
   if(!response.ok)throw Error(await response.text()||'无法标为已读')
   const updated=await response.json()
   if(accountState.me?.id!==viewer)return
-  const saved=accountState.spaces.find(item=>item.id===spaceId)?.channels.find(item=>item.id===id)
-  if(saved&&(saved.readVersion===undefined||updated.readVersion>=saved.readVersion))Object.assign(saved,updated)
-  rosterRequest++
-  if(current?.channel===id&&current.key&&
-    (updated.readVersion>current.readVersion||updated.readVersion===current.readVersion&&updated.through>=current.through)){
-    Object.assign(current,updated)
-    updateUnread(current)
-    current.firstUnread=current.log.find(message=>message.mid>current.through&&!message.removed&&message.author!==viewer)?.mid??null
-    render()
-  }
-  if(activeSpace()?.id===spaceId)filterChannels()
+  applyChannelReadStates([{...updated,id,space:spaceId}])
   dismissReadToast('channel:'+id,ticket)
-  refreshRoster()
+}
+function applyChannelReadStates(states){
+  if(!states.length)return
+  const viewer=accountState.me?.id,spaceId=activeSpace()?.id
+  const isCurrent=(state,saved)=>saved.readVersion===undefined||state.readVersion>saved.readVersion||
+    state.readVersion===saved.readVersion&&state.through>=saved.through
+  let refreshRoom=false
+  rosterRequest++
+  for(const {id,space,kind,...updated} of states){
+    const saved=accountState.spaces.find(item=>item.id===space)?.channels.find(item=>item.id===id)
+    if(saved&&isCurrent(updated,saved))Object.assign(saved,updated)
+    if(current?.channel===id&&current.key&&isCurrent(updated,current)){
+      Object.assign(current,updated)
+      updateUnread(current)
+      current.firstUnread=current.log.find(message=>message.mid>current.through&&!message.removed&&message.author!==viewer)?.mid??null
+      refreshRoom=true
+    }
+  }
+  if(refreshRoom)render()
+  else if(states.some(state=>state.space===spaceId))filterChannels()
+  if(states.some(state=>state.space===spaceId))refreshRoster()
 }
 function editChannelNotification(id){
   const viewer=accountState.me?.id,space=activeSpace()

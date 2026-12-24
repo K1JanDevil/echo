@@ -403,6 +403,9 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 #unreadInbox{width:min(570px,94vw)}
 .inboxFilters{flex-wrap:wrap;margin:12px 0;gap:4px}
 .inboxFilters [aria-pressed=true]{color:var(--accent-ink);background:var(--accent-soft)}
+.inboxToolbar{margin:0 0 8px;flex-wrap:wrap}
+.inboxToolbar .readAllAction{margin-top:0}
+.inboxToolbar .readAllAction:disabled{opacity:.55}
 .inboxItems{max-height:55dvh;overflow:auto}
 .inboxItem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:10px 4px;border-top:1px solid var(--line)}
 .inboxName,.inboxUnread{overflow-wrap:anywhere}

@@ -1,4 +1,4 @@
-param([string]$Version='0.12.0',[string]$FromVersion=$Version)
+param([string]$Version='0.13.0',[string]$FromVersion=$Version)
 $ErrorActionPreference='Stop'
 $setup=(Resolve-Path "$PSScriptRoot/dist/Echo-Setup-$Version-x64.exe").Path
 if((Get-FileHash $setup).Hash -ne ((Get-Content "$setup.sha256") -split ' ')[0]){throw 'Unexpected setup hash'}

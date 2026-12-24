@@ -1,4 +1,4 @@
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version='0.12.0')
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version='0.13.0')
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {

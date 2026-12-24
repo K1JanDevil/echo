@@ -290,11 +290,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           })
           if(!applied)return {stale:true}
         }else if(action==='markAllRead'){
-          return changeReadProgress(()=>{
-            const through=get('SELECT max(id) AS through FROM private_messages WHERE pair=?',pair).through||0
-            advancePrivateRead(pair,id,target,through)
-            return privateUnread(pair,id,target)
-          })
+          return changeReadProgress(()=>readPrivateToEnd(pair,id,target))
         }else if(action==='markUnread'){
           return setUnreadMark('pair',pair,id,data.mid,()=>{
             run('UPDATE private_messages SET unread=(id>=?) WHERE pair=? AND sender=? AND unread IS NOT (id>=?)',
@@ -525,6 +521,11 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     run('UPDATE private_messages SET unread=0 WHERE pair=? AND sender=? AND unread=1 AND id<=?',pair,sender,through)
     clearUnreadMark('pair',pair,id,through)
   }
+  function readPrivateToEnd(pair,id,sender){
+    const through=get('SELECT max(id) AS through FROM private_messages WHERE pair=?',pair).through||0
+    advancePrivateRead(pair,id,sender,through)
+    return privateUnread(pair,id,sender)
+  }
   const unreadMarkTable=scope=>scope==='channel'?'channel_unread_marks':'private_unread_marks'
   function unreadMark(scope,key,id){
     return get(`SELECT marked,readVersion FROM ${unreadMarkTable(scope)} WHERE ${scope}=? AND account=?`,key,id)||
@@ -579,15 +580,36 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const rank=room&&role(room.space,id)
     check(rank,'无法访问此频道',403)
     check(canReadChannel(key,rank,policy(key)?.mode,device),'无法访问此频道',403)
+    return changeReadProgress(()=>readChannelToEnd(key,id,profile(id).login))
+  }
+  function readChannelToEnd(key,id,login){
+    const last=get('SELECT max(id) AS last FROM messages WHERE channel=?',key).last||0
+    const through=Math.max(last,readThrough(key,id))
+    if(last){
+      run(`INSERT INTO channel_reads(channel,account,through) VALUES(?,?,?)
+        ON CONFLICT(channel,account) DO UPDATE SET through=excluded.through`,key,id,through)
+      clearUnreadMark('channel',key,id,through)
+    }
+    return {through,...unreadCounts(login,key,through,id)}
+  }
+  function markInboxRead(id,device,filter){
+    check(['all','mentions','channel','dm'].includes(filter),'无效的收件箱筛选')
     return changeReadProgress(()=>{
-      const last=get('SELECT max(id) AS last FROM messages WHERE channel=?',key).last||0
-      const through=Math.max(last,readThrough(key,id))
-      if(last){
-        run(`INSERT INTO channel_reads(channel,account,through) VALUES(?,?,?)
-          ON CONFLICT(channel,account) DO UPDATE SET through=excluded.through`,key,id,through)
-        clearUnreadMark('channel',key,id,through)
+      const {login}=profile(id)
+      const inbox=unreadInbox(id,device)
+      const items=[],cleared=[]
+      for(const item of inbox.items){
+        const matches=filter==='all'||filter===item.kind||filter==='mentions'&&item.mentions>0
+        if(!matches){
+          items.push(item)
+          continue
+        }
+        const state=item.kind==='channel'
+          ?readChannelToEnd(item.id,id,login)
+          :readPrivateToEnd([id,item.id].sort().join(':'),id,item.id)
+        cleared.push({kind:item.kind,id:item.id,space:item.space,...state})
       }
-      return {through,...unreadCounts(profile(id).login,key,through,id)}
+      return {items,cleared}
     })
   }
   function markRead(key,id,through,readVersion=0){
@@ -896,6 +918,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(op==='unreadInbox'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
       return unreadInbox(id,active.device)
+    }
+    if(op==='inboxReadAll'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      return markInboxRead(id,active.device,data.filter)
     }
     if(op==='storage'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
