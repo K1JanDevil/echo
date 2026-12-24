@@ -1,24 +1,34 @@
 // Screen sharing and watching
+// detail and motion are frame rate factors
 const shareLevels=[
-  {rate:1,detail:[1,1],motion:[1,1]},
-  {rate:.65,detail:[1,.67],motion:[1.25,1]},
-  {rate:.4,maxBitrate:850000,detail:[1,.4],motion:[1.6,.8]},
-  {rate:.22,maxBitrate:300000,maxFramerate:20,detail:[2.5,.33],motion:[4,.67]}
+  {rate:1,detail:1,motion:1},
+  {rate:.65,detail:.67,motion:1},
+  {rate:.4,maxBitrate:850000,detail:.4,motion:.8},
+  {rate:.22,maxBitrate:300000,maxFramerate:20,detail:.33,motion:.67,detailScale:2.5}
 ]
+const detailFloor=360
 function shareMotion(s){
   return s.captureMode==='motion'||s.captureMode==='auto'&&s.captureFps>=50
+}
+function screenScale(s,motion,tier){
+  // In motion mode the browser shrinks frames itself, to about 180p at the lowest.
+  // Scaling here as well would multiply with that and leave an unreadable picture.
+  if(motion||!tier.detailScale)return 1
+  const {width,height}=s.screen?.getSettings?.()||{}
+  const side=width&&height?Math.min(width,height):s.captureHeight
+  return Math.min(tier.detailScale,Math.max(1,side/detailFloor))
 }
 function screenEncoding(s,level=0){
   const tier=shareLevels[level]
   const motion=shareMotion(s)
-  const [scale,fps]=motion?tier.motion:tier.detail
+  const fps=motion?tier.motion:tier.detail
   const viewers=[...s.peers.values()].filter(peer=>peer.subscribed&&peer.pc.connectionState==='connected').length
   const ceiling=({720:2000000,1080:3600000,1440:5500000})[s.captureHeight]||3600000
   const fpsFactor=s.captureFps>=50?1.6:s.captureFps<=15?.65:1
   const budget=Math.min(ceiling*fpsFactor,10000000/Math.max(1,viewers))
   return {maxBitrate:Math.min(Math.round(budget*tier.rate),tier.maxBitrate??Infinity),
     maxFramerate:Math.min(Math.max(5,Math.round(s.captureFps*fps)),tier.maxFramerate??Infinity),
-    scaleResolutionDownBy:scale,degradationPreference:motion?'maintain-framerate':'maintain-resolution'}
+    scaleResolutionDownBy:screenScale(s,motion,tier),degradationPreference:motion?'maintain-framerate':'maintain-resolution'}
 }
 async function applyScreenQuality(s,p){
   const sender=p.videoSender

@@ -258,7 +258,11 @@ async function testCall(){
     s.captureMode='motion'
     const motion=screenEncoding(s,p.shareLevel)
     if(p.shareLevel!==1||detail.scaleResolutionDownBy!==1||detail.maxFramerate>=30||
-      motion.scaleResolutionDownBy<=1||motion.maxFramerate!==30)return false
+      motion.scaleResolutionDownBy!==1||motion.maxFramerate!==30)return false
+    const lowest=(captureMode,width,height)=>screenEncoding({...s,captureMode,
+      screen:{getSettings:()=>({width,height})}},shareLevels.length-1).scaleResolutionDownBy
+    if(lowest('detail',1920,1080)!==2.5||lowest('detail',1280,720)!==2||lowest('detail',720,1280)!==2||
+      lowest('detail',480,270)!==1||lowest('motion',1920,1080)!==1)return false
     for(let i=0;i<4;i++)adaptScreenQuality(s,p,{capacity:2200000,bitrate:800000})
     if(p.shareLevel!==1)return false
     for(let i=0;i<4;i++)adaptScreenQuality(s,p,{capacity:4000000,bitrate:800000})

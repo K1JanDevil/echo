@@ -131,6 +131,7 @@ function summarize(rows){
     videoFps:+(frames*1000/(last.at-first.at)).toFixed(1),
     freezes:delta('video','freezeCount'),freezeMs:Math.round(delta('video','totalFreezesDuration')*1000),
     lastVideo:[last.video?.frameWidth,last.video?.frameHeight],
+    minVideoHeight:Math.min(...rows.map(row=>row.video?.frameHeight||Infinity)),
     capacityKbps:Math.round((last.capacity||0)/1000)
   }
 }
@@ -223,6 +224,7 @@ async function testMedia(a,b,wait,relay){
       assert.ok(side.received>150,'voice continues under load')
     }
     assert.ok(viewer.videoFps>1,'video continues under load')
+    assert.ok(viewer.minVideoHeight>=180,'a weak link never shrinks the picture below 180p')
   }
   assert.ok(weak.packets.queueLoss<60,'switching to the 750 kbps link avoids a large send burst')
   assert.ok(restored.sender.endTier<severe.sender.endTier,'screen quality leaves the weak network tier')
