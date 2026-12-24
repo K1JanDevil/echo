@@ -7,7 +7,15 @@ const esc=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').re
 const colors=['c9dcff 355b9b','ffdbbf 9a552f','dbd3ff 6654a7','bde8dd 236f65','ffd4df a04964','f5e4b6 84622a']
 const avatar=(name,i,photo)=>photo?`<div class="avatar"><img alt="" src="${esc(photo)}"></div>`:`<div class="avatar" style="--bg:#${colors[i%6].replace(' ',';--fg:#')}">${esc([...name][0])}</div>`
 const button=(key,title,action,cls='')=>`<button class="${cls}" aria-label="${title}" title="${title}" onclick="${action}">${icon(key)}</button>`
-const post=(path,data,options={})=>fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),...options})
+async function post(path,data,options={}){
+  try{
+    return await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),...options})
+  }catch(error){
+    if(error.name==='AbortError')throw error
+    // The browser's own messages are English and most callers show them to the user
+    throw Error(error.name==='TimeoutError'?'请求超时，请稍后重试':'无法连接到 Echo，请检查网络',{cause:error})
+  }
+}
 let current=null, mode=0
 matchMedia('(max-width:800px)').addEventListener('change',event=>{
   if(!event.matches&&mode===0)main.classList.remove('open')

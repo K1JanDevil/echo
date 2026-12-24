@@ -73,8 +73,9 @@ body:not(.home) #alertToast{top:auto;bottom:24px}
 /* ---------- Sidebar ---------- */
 aside{width:248px;padding:20px 14px;display:flex;flex-direction:column;flex:none;overflow:auto;background:var(--surface-2);border-right:1px solid var(--line);overflow-wrap:anywhere}
 aside button{justify-content:flex-start}
-aside>button{color:var(--sub);font-weight:500;padding:9px 12px}
-aside>button:hover{color:var(--ink)}
+aside>button,:where(.asideLinks) button{color:var(--sub);font-weight:500;padding:9px 12px}
+aside>button:hover,:where(.asideLinks) button:hover{color:var(--ink)}
+.asideLinks{display:grid;grid-template-columns:1fr 1fr}
 aside>b{padding:0 10px;font-size:15px}
 .brand{font-size:20px;font-weight:700;letter-spacing:-.4px;padding:2px 8px 20px;gap:10px}
 .brand>svg{width:26px;height:26px;stroke-width:2.6;color:var(--accent)}
@@ -542,8 +543,9 @@ aside #findChannel{background:var(--surface)}
 .categoryHead::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);flex:none}
 .categoryHead[aria-expanded=true]::before{transform:rotate(45deg) translateY(-2px)}
 .noChannels{text-align:center;padding:14px 4px}
-aside .channelTree{min-height:90px;flex:1;overflow:auto;margin-bottom:9px;scrollbar-width:thin}
-aside>button,aside>.me,aside>.brand{flex:none}
+/* The scrollbar sits in the sidebar's right padding, so it never narrows the channel names */
+aside .channelTree{min-height:90px;flex:1;overflow:auto;margin:0 -12px 9px 0;scrollbar-width:thin;scrollbar-gutter:stable}
+aside>button,aside>.asideLinks,aside>.me,aside>.brand{flex:none}
 #chatCall{border-radius:14px;background:var(--surface-2);border:1px solid var(--line);padding:10px 12px;gap:6px;margin:12px 0}
 #chatCall>div{min-width:0;flex:1}
 #chatCall b,#chatCall small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

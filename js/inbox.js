@@ -25,7 +25,7 @@ function openInbox(){
     <p class="inboxStatus" role="status">正在读取未读会话…</p>`
   const list=box.querySelector('.inboxItems'),status=box.querySelector('.inboxStatus')
   const bulk=box.querySelector('[data-action=readAll]')
-  let items=[],filter='all',request,busy=false,rendered
+  let items=[],filter='all',request,busy=false,rendered,loadError
   const active=()=>box.open&&accountState.me?.id===viewer
 
   function draw(){
@@ -106,9 +106,11 @@ function openInbox(){
       if(!active()||request!==controller||busy)return
       items=data.items
       draw()
-      if(manual)status.textContent=''
+      if(manual||status.textContent===loadError)status.textContent=''
     }catch(error){
-      if(active()&&manual&&request===controller)status.textContent=error.message
+      if(active()&&manual&&request===controller){
+        status.textContent=loadError=error.message
+      }
     }finally{
       if(request===controller)request=null
     }

@@ -122,10 +122,7 @@ function render(closeMenu=false){
     `}
     ${canInvite?'<button onclick="invite()">'+icon('add')+'邀请朋友</button>':''}
     <button onclick="chat()">${icon('chat')}${s.direct?'好友私聊':'房间聊天'}</button>
-    ${friendsButton()}
-    ${inboxButton()}
-    ${securityButton()}
-    ${storageButton()}
+    <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
     <div class="me line">${avatar(s.name,s.color??0,s.photo)}<div>${esc(s.name)}<br><small>${muted?'已静音':sound.ptt?(s.holding?'正在发言':'按住 '+prefs.pttKey+' 发言'):'麦克风已打开'}</small></div></div></aside>
     <section><div class="top line">${button('menu','菜单',"main.classList.add('open')",'menu')}<b>${mode===1?esc(s.title):'语音空间'}</b>
     <button class="push green" title="通话质量" onclick="networkInfo()" style="white-space:nowrap">● 网络</button>${canInvite?button('add','邀请朋友','invite()'):''}${button('chat','聊天','chat()')}${s.unread?'<span class="unreadCount" aria-label="'+s.unread+' 条未读消息">'+s.unread+'</span>':''}</div>
