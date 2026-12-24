@@ -334,6 +334,14 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .lobby label:not([hidden]){display:block;font-size:13px;font-weight:500;margin:14px 0;color:var(--sub)}
 .lobby input{display:block;margin-top:6px;color:var(--ink)}
 .lobby .primary{width:100%;margin-top:4px}
+/* Fits the default desktop window with the password field and a notice showing */
+@media(max-height:870px){
+  body.home main:has(.lobby){margin:6px auto}
+  main:has(.lobby)~footer{padding:10px 0}
+  .lobby{padding:18px 24px}
+  .lobby .hero{height:96px;min-height:0}
+  .lobby label:not([hidden]){margin:9px 0}
+}
 .entry,.actions,.member{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:10px 0 0}
 .entry span{margin-right:auto;color:var(--sub);font-size:13px}
 .entry button,.actions button,.temporary{color:var(--accent-ink);font-weight:600}
