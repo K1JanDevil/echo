@@ -323,11 +323,14 @@ partial class Echo : Form {
     return "http://127.0.0.1:"+port+"/";
   }
   void StopHost(){
-    if(host!=null&&!host.HasExited){
-      host.StandardInput.Close();
-      if(!host.WaitForExit(2000))host.Kill();
-    }
+    var process=host;
     host=null;
+    if(process==null)return;
+    using(process){
+      if(process.HasExited)return;
+      process.StandardInput.Close();
+      if(!process.WaitForExit(2000))process.Kill();
+    }
   }
   async Task Connect(){
     retry.Stop();
@@ -351,7 +354,9 @@ partial class Echo : Form {
       core.ContainsFullScreenElementChanged+=(o,e)=>SetFullscreen(core.ContainsFullScreenElement);
       core.NavigationStarting+=(o,e)=>{if(e.Uri!=origin&&!e.Uri.StartsWith(origin+"#"))e.Cancel=true;};
       core.NavigationCompleted+=(o,e)=>{
-        bool failed=!e.IsSuccess&&e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled;
+        if(quitting||e.WebErrorStatus==CoreWebView2WebErrorStatus.OperationCanceled)return;
+        retry.Stop();
+        bool failed=!e.IsSuccess;
         Text=failed?"Echo · 连接不上服务器，正在重试":"Echo · 语音空间";
         if(failed)retry.Start();
       };
