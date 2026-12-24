@@ -285,9 +285,10 @@ function watchScreen(id){
     <div class="shareAudio line" hidden><button id="shareMute">静音</button><input id="shareVolume" aria-label="共享音量" type="range" min="0" max="100"><output for="shareVolume"></output></div>
     <div class="viewerTools"><small role="status">正在加载画面…</small>
     <button id="pip" hidden>画中画</button>
-    ${own?'':'<button id="mini">小窗观看</button>'}
-    <button id="expand">全屏</button></div>`
+    ${own?'':'<button id="mini">小窗观看</button><button id="copyQuality">复制诊断</button>'}
+    <button id="expand">全屏</button></div>${own?'':qualityReportOutput}`
   const video=$('#panel video'),label=$('.viewerTools small')
+  if(!own)bindQualityReport(s,p)
   const stream=new MediaStream([track])
   const audioBar=$('.shareAudio'),volume=$('#shareVolume'),mute=$('#shareMute'),pip=$('#pip')
   const miniButton=$('#mini')

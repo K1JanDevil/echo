@@ -1,15 +1,37 @@
 // Speaking detection and the call quality panel
+const qualityHistoryMs=30000
 function sameStats(now,previous){
   return now&&previous&&now.id===previous.id&&now.timestamp>previous.timestamp
+}
+function qualityDelta(entry,previous,key){
+  const now=entry?.[key],then=previous?.[key]
+  return Number.isFinite(now)&&Number.isFinite(then)&&now>=then?now-then:null
 }
 function screenStats(entry,previous,frameKey){
   if(!entry)return null
   const seconds=sameStats(entry,previous)?(entry.timestamp-previous.timestamp)/1000:0
   const byteKey=frameKey==='framesSent'?'bytesSent':'bytesReceived'
   const bitrate=seconds?Math.max(0,entry[byteKey]-previous[byteKey])*8/seconds:0
-  const fps=seconds&&Number.isFinite(entry[frameKey])&&Number.isFinite(previous[frameKey])?
-    Math.max(0,entry[frameKey]-previous[frameKey])/seconds:entry.framesPerSecond
-  return {width:entry.frameWidth,height:entry.frameHeight,bitrate,fps}
+  const frames=seconds?qualityDelta(entry,previous,frameKey):null
+  const fps=frames==null?entry.framesPerSecond:frames/seconds
+  return {width:entry.frameWidth,height:entry.frameHeight,bitrate,fps,frames,
+    seconds:frames==null?null:seconds,
+    freezes:seconds?qualityDelta(entry,previous,'freezeCount'):null,
+    freezeSeconds:seconds?qualityDelta(entry,previous,'totalFreezesDuration'):null}
+}
+function rememberQuality(p,sample,previous){
+  const voice=sample.voice
+  const elapsed=previous?sample.at-previous.at:Infinity
+  const raw=sameStats(voice,previous?.voice)&&elapsed<=4000
+  const lastVoice=raw?previous.voice:null
+  const received=qualityDelta(voice,lastVoice,'packetsReceived')
+  const lost=received==null?null:Math.max(0,voice.packetsLost-lastVoice.packetsLost)
+  const history=p.qualityHistory??=[]
+  history.push({at:sample.at,rtt:p.rtt,jitter:p.jitter,received,lost,
+    totalSamples:qualityDelta(voice,lastVoice,'totalSamplesReceived'),
+    concealed:qualityDelta(voice,lastVoice,'concealedSamples'),
+    incoming:p.incomingScreen,outgoing:p.outgoingScreen})
+  while(history[0].at<sample.at-qualityHistoryMs)history.shift()
 }
 function adaptVoiceBuffer(p,jitter,loss){
   const receiver=p.voiceReceiver
@@ -54,11 +76,13 @@ function measureQuality(s,p,stats,now){
       if(p.jitter!=null)adaptVoiceBuffer(p,p.jitter,loss)
     }
   }
-  const watching=s.watching===p.user.id
-  p.incomingScreen=watching?screenStats(sample.inbound,previous?.inbound,'framesDecoded'):null
-  const sending=s.screen&&p.subscribed&&p.videoSender?.track===s.screen
-  p.outgoingScreen=sending?screenStats(sample.outbound,previous?.outbound,'framesSent'):null
-  if(!sending)return
+  sample.watching=s.watching===p.user.id
+  sample.sending=!!s.screen&&p.subscribed&&p.videoSender?.track===s.screen
+  const recent=previous&&now-previous.at<=4000?previous:null
+  p.incomingScreen=sample.watching?screenStats(sample.inbound,recent?.watching?recent.inbound:null,'framesDecoded'):null
+  p.outgoingScreen=sample.sending?screenStats(sample.outbound,recent?.sending?recent.outbound:null,'framesSent'):null
+  rememberQuality(p,sample,previous)
+  if(!sample.sending)return
   const report=sample.remoteVoice
   const voiceLoss=sameStats(report,previous?.remoteVoice)?report.fractionLost:undefined
   adaptScreenQuality(s,p,{
@@ -133,6 +157,72 @@ function qualityVideo(label,stats){
   if(stats.bitrate>0)detail.push(Math.round(stats.bitrate/1000)+' kbps')
   return label+' '+detail.join(' · ')
 }
+function qualityTotal(rows,key){
+  const values=rows.map(row=>row[key]).filter(Number.isFinite)
+  return values.length?values.reduce((total,value)=>total+value,0):null
+}
+function reportedVideo(label,rows){
+  if(!rows.length)return ''
+  const known=rows.filter(row=>row.width>0&&row.height>0)
+  const lowest=known.reduce((best,row)=>!best||Math.min(row.width,row.height)<Math.min(best.width,best.height)?row:best,null)
+  const parts=[]
+  if(lowest)parts.push('最低采样分辨率 '+lowest.width+' × '+lowest.height)
+  const seconds=qualityTotal(rows,'seconds')
+  if(seconds>0)parts.push('平均 '+(qualityTotal(rows,'frames')/seconds).toFixed(1)+' fps')
+  const freezeSeconds=qualityTotal(rows,'freezeSeconds')
+  const freezes=qualityTotal(rows,'freezes')
+  if(freezeSeconds!=null)parts.push('冻结 '+freezeSeconds.toFixed(2)+' 秒'+(freezes==null?'':'（'+freezes+' 次）'))
+  return parts.length?label+'　'+parts.join(' · '):''
+}
+function qualityReport(peers,now=performance.now()){
+  const lines=['Echo 通话质量 · 最近约 30 秒',new Date().toISOString()]
+  for(const [index,p] of peers.entries()){
+    const rows=(p.qualityHistory||[]).filter(row=>row.at>=now-qualityHistoryMs)
+    if(!rows.length)continue
+    lines.push('', '连接 '+(index+1)+' · '+((rows.at(-1).at-rows[0].at)/1000).toFixed(1)+' 秒采样')
+    const latency=rows.map(row=>row.rtt).filter(Number.isFinite)
+    if(latency.length)lines.push('往返延迟 '+Math.min(...latency)+'–'+Math.max(...latency)+' ms')
+    const jitter=rows.map(row=>row.jitter).filter(Number.isFinite)
+    if(jitter.length)lines.push('语音抖动峰值 '+Math.round(Math.max(...jitter))+' ms')
+    const packets=rows.filter(row=>Number.isFinite(row.received)&&Number.isFinite(row.lost))
+    const lost=qualityTotal(packets,'lost'),received=qualityTotal(packets,'received')
+    if(lost+received>0)lines.push('语音丢包 '+(100*lost/(lost+received)).toFixed(1)+'%')
+    const voice=rows.filter(row=>row.totalSamples>0&&Number.isFinite(row.concealed))
+    if(voice.length)lines.push('语音补偿 '+(100*qualityTotal(voice,'concealed')/qualityTotal(voice,'totalSamples')).toFixed(1)+'%')
+    for(const [key,label] of [['outgoing','发送共享'],['incoming','接收共享']]){
+      const line=reportedVideo(label,rows.map(row=>row[key]).filter(Boolean))
+      if(line)lines.push(line)
+    }
+  }
+  return lines.length>2?lines.join('\n'):''
+}
+const qualityReportOutput='<p id="qualityCopyStatus" class="muted" role="status" hidden></p><textarea id="qualityReportText" aria-label="通话质量报告" rows="5" readonly hidden></textarea>'
+function bindQualityReport(s,peer){
+  const button=$('#copyQuality')
+  if(!button)return
+  const status=$('#qualityCopyStatus'),fallback=$('#qualityReportText')
+  button.onclick=async()=>{
+    if(s!==current)return
+    const report=qualityReport(peer?[peer]:[...s.peers.values()])
+    status.hidden=false
+    fallback.hidden=true
+    if(!report){
+      status.textContent='还没有可用的通话数据。'
+      return
+    }
+    try{
+      await navigator.clipboard.writeText(report)
+      status.textContent='诊断已复制'
+    }catch{
+      if(!fallback.isConnected||!dlg.open)return
+      status.textContent='请选择并手动复制报告。'
+      fallback.value=report
+      fallback.hidden=false
+      fallback.focus()
+      fallback.select()
+    }
+  }
+}
 function networkRows(s){
   const box=$('#netStats')
   const html=[...s.peers.values()].map(p=>{
@@ -150,7 +240,8 @@ function networkRows(s){
 }
 function networkInfo(){
   dlg.querySelector('h3').textContent='通话质量'
-  $('#panel').innerHTML='<div class="quality"><small>成员</small><small>往返延迟</small><small>近期丢包</small><small>语音抖动</small></div><div id="netStats"></div><p class="muted">丢包率按最近一次有语音包的采样计算。横线表示暂时没有数据。</p>'
+  $('#panel').innerHTML='<div class="quality"><small>成员</small><small>往返延迟</small><small>近期丢包</small><small>语音抖动</small></div><div id="netStats"></div><p class="muted">丢包率按最近一次有语音包的采样计算。横线表示暂时没有数据。</p><button id="copyQuality">复制诊断</button>'+qualityReportOutput
   networkRows(current)
+  bindQualityReport(current)
   dlg.showModal()
 }

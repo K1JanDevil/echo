@@ -199,6 +199,21 @@ async function testCall(){
   })()`))
   await a("networkInfo()")
   await wait(()=>a("$('#netStats').textContent.includes('ms')&&$('#netStats').textContent.includes('%')"),'network quality')
+  await a(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async value=>{window.copiedQuality=value}
+  }});$('#copyQuality').click()`)
+  await wait(()=>a("$('#qualityCopyStatus').textContent==='诊断已复制'"),'copy network diagnostic')
+  assert.ok(await a("copiedQuality.includes('语音丢包')&&copiedQuality.includes('往返延迟')&&!/Alice|Bob|127\\.0\\.0\\.1/.test(copiedQuality)"))
+  assert.ok(await a(`(()=>{
+    const incoming={width:320,height:180,frames:10,seconds:1,freezeSeconds:.25,freezes:1}
+    const report=qualityReport([{qualityHistory:[
+      {at:1000,incoming:{width:80,height:45,freezeSeconds:12}},
+      {at:20000,incoming,totalSamples:100,concealed:4},
+      {at:21000,incoming:{...incoming,width:640,height:360,frames:20},totalSamples:200,concealed:2}
+    ]}],40000)
+    return report.includes('320 × 180')&&!report.includes('80 × 45')&&report.includes('15.0 fps')&&
+      report.includes('0.50 秒（2 次）')&&report.includes('语音补偿 2.0%')
+  })()`))
   await a("dlg.close()")
   const share=`(async()=>{
     const canvas=document.createElement('canvas')
@@ -235,6 +250,12 @@ async function testCall(){
     return enc.maxBitrate===3600000&&enc.maxFramerate===30&&p.outgoingScreen?.width===480
   })()`),'screen sender limits and measured frames')
   await wait(()=>b("$('.viewerTools small').textContent.includes('480 × 270')&&$('.viewerTools small').textContent.includes('fps')"),'measured receive quality')
+  await b(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async()=>{throw Error('clipboard blocked')}
+  }});$('#copyQuality').click()`)
+  await wait(()=>b("!$('#qualityReportText').hidden&&$('#qualityReportText').value.includes('接收共享')"),'manual copy fallback on viewer')
+  assert.ok(await b("$('#qualityReportText').value.includes('480 × 270')&&dlg.open&&current.watching"))
+  await b("$('#qualityReportText').hidden=true")
   assert.ok(await a(`(()=>{
     const track={}
     const p={subscribed:true,videoSender:{track},pc:{signalingState:'have-local-offer'}}

@@ -196,6 +196,7 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 .quality{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,75px));gap:4px;padding:12px 0;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
 .quality :first-child{text-align:left;overflow-wrap:anywhere}
 .qualityMedia{grid-column:1/-1;text-align:left;color:var(--sub)}
+#qualityReportText{width:100%;resize:vertical}
 
 /* Chat */
 #messages{max-height:40vh;overflow:auto;overflow-wrap:anywhere}
