@@ -197,6 +197,10 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 .quality :first-child{text-align:left;overflow-wrap:anywhere}
 .qualityMedia{grid-column:1/-1;text-align:left;color:var(--sub)}
 #qualityReportText{width:100%;resize:vertical}
+#qualityCaptureControls{margin-top:12px}
+#qualityCaptureControls summary{cursor:pointer;color:var(--ink)}
+.qualityActions{flex-wrap:wrap;margin-top:8px}
+.qualityActions select{max-width:100%}
 
 /* Chat */
 #messages{max-height:40vh;overflow:auto;overflow-wrap:anywhere}

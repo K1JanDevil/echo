@@ -77,6 +77,7 @@ function recover(s){
   if(current!==s||s.recovering)return
   if(s.direct)return leave(s,'好友通话已断开')
   if(s.attempt>=3)return leave(s,'重连失败，请检查网络后重新加入')
+  if(s.qualityCapture)finishQualityCapture(s,performance.now(),true)
   s.recovering=true
   leave(s,'',true)
   current={...s,key:null,peers:new Map()}
@@ -114,7 +115,9 @@ function leave(s,message='',switching=false){
 }
 window.addEventListener('pagehide',()=>leave(current))
 async function join(room,name,title,password,channel,attempt=0,direct){
-  const s=current={room,name,title,password,channel,attempt,direct,controller:new AbortController(),peers:new Map(),log:[],out:Promise.resolve(),unread:0,muted:true,deaf:false}
+  const retrying=attempt>0&&current?.recovering&&current.room===room&&current.channel===channel?current:null
+  const s=current={room,name,title,password,channel,attempt,direct,controller:new AbortController(),peers:new Map(),log:[],out:Promise.resolve(),unread:0,muted:true,deaf:false,
+    qualityResults:retrying?.qualityResults,qualityCaptureMessage:retrying?.qualityCaptureMessage}
   function watchdog(){
     clearTimeout(s.timer)
     s.timer=setTimeout(()=>recover(s),s.key?35000:15000)
