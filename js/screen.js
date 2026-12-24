@@ -1,4 +1,68 @@
 // Screen sharing and watching
+const shareLevels=[
+  {rate:1,detail:[1,1],motion:[1,1]},
+  {rate:.65,detail:[1,.67],motion:[1.25,1]},
+  {rate:.4,detail:[1,.4],motion:[1.6,1]},
+  {rate:.22,detail:[1.35,.33],motion:[2,.67]}
+]
+function screenEncoding(s,level=0){
+  const tier=shareLevels[level]
+  const motion=s.captureMode==='motion'||s.captureMode==='auto'&&s.captureFps>=50
+  const [scale,fps]=motion?tier.motion:tier.detail
+  const viewers=[...s.peers.values()].filter(peer=>peer.subscribed&&peer.pc.connectionState==='connected').length
+  const ceiling=({720:2000000,1080:3600000,1440:5500000})[s.captureHeight]||3600000
+  const fpsFactor=s.captureFps>=50?1.6:s.captureFps<=15?.65:1
+  const budget=Math.min(ceiling*fpsFactor,10000000/Math.max(1,viewers))
+  return {maxBitrate:Math.round(budget*tier.rate),maxFramerate:Math.max(5,Math.round(s.captureFps*fps)),
+    scaleResolutionDownBy:scale,degradationPreference:motion?'maintain-framerate':'maintain-resolution'}
+}
+async function applyScreenQuality(s,p){
+  const sender=p.videoSender
+  if(s!==current||!s.screen||!p.subscribed||sender?.track!==s.screen||p.pc.signalingState!=='stable')return
+  const {degradationPreference,...encoding}=screenEncoding(s,p.shareLevel)
+  const signature=JSON.stringify([encoding,degradationPreference])
+  if(p.appliedScreenQuality===signature)return
+  async function configure(extended){
+    const params=sender.getParameters()
+    if(!params.encodings?.length)return false
+    for(const enc of params.encodings){
+      enc.maxBitrate=encoding.maxBitrate
+      enc.maxFramerate=encoding.maxFramerate
+      if(extended)enc.scaleResolutionDownBy=encoding.scaleResolutionDownBy
+    }
+    if(extended)params.degradationPreference=degradationPreference
+    await sender.setParameters(params)
+    return true
+  }
+  try{
+    const applied=await configure(!p.screenOptionsUnsupported)
+    if(applied)p.appliedScreenQuality=signature
+  }catch{
+    if(s!==current||sender.track!==s.screen||p.pc.signalingState!=='stable')return
+    p.screenOptionsUnsupported=true
+    try{
+      if(await configure(false))p.appliedScreenQuality=signature
+    }catch{/* The browser can retain its own adaptation on unsupported senders. */}
+  }
+}
+function adaptScreenQuality(s,p,{capacity,voiceLoss,limited,bitrate}){
+  if(!bitrate&&!limited)return
+  const level=p.shareLevel||0
+  const cap=screenEncoding(s,level).maxBitrate
+  const nextCap=level>0?screenEncoding(s,level-1).maxBitrate:cap
+  const bad=limited||voiceLoss>=.05||
+    (Number.isFinite(capacity)&&bitrate>=capacity*.7&&capacity<cap*.8+128000)
+  const recovered=!bad&&(!Number.isFinite(capacity)||capacity>=nextCap*.8+128000)
+  p.shareBad=bad?(p.shareBad||0)+1:0
+  p.shareGood=recovered?(p.shareGood||0)+1:0
+  if(p.shareBad>=2&&level<shareLevels.length-1){
+    p.shareLevel=level+1
+    p.shareBad=p.shareGood=0
+  }else if(p.shareGood>=4&&level>0){
+    p.shareLevel=level-1
+    p.shareBad=p.shareGood=0
+  }
+}
 async function syncShareSender(s,p){
   if(current!==s||!p.videoSender)return
   const track=p.subscribed?s.screen:null
@@ -6,6 +70,8 @@ async function syncShareSender(s,p){
     await p.videoSender.replaceTrack(track||null)
     if(p.mediaSender)await p.mediaSender.replaceTrack(track&&track===s.screen&&s.screenAudio||null)
     p.viewing=!!track&&track===s.screen
+    p.appliedScreenQuality=null
+    if(p.viewing)await applyScreenQuality(s,p)
   }catch{
     p.viewing=p.subscribed=false
     await Promise.allSettled([p.videoSender.replaceTrack(null),p.mediaSender?.replaceTrack(null)])
@@ -25,11 +91,13 @@ function shareOptions(switching=false){
   $('#panel').innerHTML=`<form id="shareOptions">
     <label>画质上限<select name="quality"><option value="720">720p · 节省带宽</option><option selected value="1080">1080p · 高清</option><option value="1440">1440p · 高画质</option></select></label>
     <label>帧率上限<select name="fps"><option value="15">15 fps · 文档</option><option selected value="30">30 fps · 日常</option><option value="60">60 fps · 游戏</option></select></label>
+    <label>画面优化<select name="mode"><option value="auto">自动</option><option value="detail">文字清晰</option><option value="motion">动态流畅</option></select></label>
     <label>共享标签页或系统声音<input name="withSound" type="checkbox"></label>
     <small>如需声音，请在浏览器选择器里也勾选音频。麦克风静音不会停止共享音频。实际画质与声音支持取决于设备和共享来源。</small>
     <p>当前及后来加入的成员均可观看。建议选择单个窗口，避免共享 Echo 自身造成画面重复。</p>
     <button class="primary">选择共享内容</button></form>`
   const form=$('#shareOptions')
+  form.mode.value=s.captureMode||'auto'
   if(switching){
     form.quality.value=s.captureHeight||1080
     form.fps.value=s.captureFps||30
@@ -38,13 +106,13 @@ function shareOptions(switching=false){
   }
   form.onsubmit=e=>{
     e.preventDefault()
-    const options={height:Number(form.quality.value),fps:Number(form.fps.value),audio:form.withSound.checked}
+    const options={height:Number(form.quality.value),fps:Number(form.fps.value),mode:form.mode.value,audio:form.withSound.checked}
     dlg.close()
     if(current===s&&s.screen===original)toggleScreen(options,switching)
   }
   dlg.showModal()
 }
-async function toggleScreen({height=1080,fps=30,audio=false}={},switching=false){
+async function toggleScreen({height=1080,fps=30,mode='auto',audio=false}={},switching=false){
   const s=current
   const old=s.screen
   if(old&&!switching)return stopSharing(s)
@@ -65,6 +133,8 @@ async function toggleScreen({height=1080,fps=30,audio=false}={},switching=false)
     s.screen=track
     s.captureHeight=height
     s.captureFps=fps
+    s.captureMode=mode
+    if('contentHint' in track)track.contentHint=mode==='motion'||mode==='auto'&&fps>=50?'motion':'detail'
     if(!old)s.hidePreview=false
     const media=s.screenAudio=audio?stream.getAudioTracks().find(t=>t.readyState==='live')||null:null
     for(const t of stream.getTracks())if(t!==track&&t!==media)t.stop()
@@ -73,6 +143,7 @@ async function toggleScreen({height=1080,fps=30,audio=false}={},switching=false)
     if(old&&old!==track)old.stop()
     if(oldAudio&&oldAudio!==media)oldAudio.stop()
     for(const p of s.peers.values())if(p.videoSender){
+      p.shareLevel=p.shareBad=p.shareGood=0
       if(old&&p.subscribed)queue(p,()=>syncShareSender(s,p))
       screenSignal(s,p,{screen:true})
     }
@@ -142,7 +213,11 @@ function watchScreen(id){
   const audioBar=$('.shareAudio'),volume=$('#shareVolume'),mute=$('#shareMute'),pip=$('#pip')
   const miniButton=$('#mini')
   function status(){
-    label.textContent=own?'本机预览 · 不回放自身声音':audioBar.hidden?'仅画面':s.deaf?'已关闭收听':'含共享声音'
+    const soundLabel=own?'本机预览 · 不回放自身声音':audioBar.hidden?'仅画面':s.deaf?'已关闭收听':'含共享声音'
+    const fps=own?track.getSettings().frameRate:p.incomingScreen?.fps
+    const size=video.videoWidth?`${video.videoWidth} × ${video.videoHeight}`:''
+    const message=[size,Number.isFinite(fps)?Math.round(fps)+' fps':'',soundLabel].filter(Boolean).join(' · ')
+    if(label.textContent!==message)label.textContent=message
   }
   function showVolume(){
     if(audioBar.hidden)return
@@ -198,6 +273,8 @@ function watchScreen(id){
   dlg.showModal()
   video.play().catch(()=>{label.textContent='点击播放以开始观看'})
   video.onplaying=status
+  video.onresize=status
+  s.updateShareQuality=()=>{if(video.videoWidth)status()}
   const timer=setTimeout(()=>{
     if(video.videoWidth===0)label.textContent='仍未收到画面，请检查网络，或关闭后重新观看。'
   },7000)
@@ -215,7 +292,9 @@ function watchScreen(id){
     dlg.classList.remove('viewer')
     if(document.pictureInPictureElement===video)document.exitPictureInPicture().catch(()=>{})
     s.updateShareAudio=null
+    s.updateShareQuality=null
     video.onvolumechange=null
+    video.onresize=null
     video.pause()
     video.srcObject=null
     s.viewerCleanup=null

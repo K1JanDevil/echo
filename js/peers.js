@@ -31,6 +31,8 @@ function peer(s,user,caller){
       if(s.watching===user.id)s.updateShareAudio?.()
       return
     }
+    p.voiceReceiver=transceiver.receiver
+    p.voiceMid=transceiver.mid
     audio.srcObject=new MediaStream([track])
     audio.play().catch(()=>{if(current===s){s.blocked=true;render()}})
   }

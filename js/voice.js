@@ -8,16 +8,34 @@ try{
 if(!['auto','24000','48000','96000'].includes(sound.bitrate))sound.bitrate='auto'
 async function applyVoiceRate(s,p){
   if(current!==s||!p.sender||p.pc.signalingState!=='stable')return
-  try{
+  const limit=sound.bitrate==='auto'?undefined:Number(sound.bitrate)
+  async function configure(preferVoice){
     const params=p.sender.getParameters()
     if(!params.encodings?.length)return
-    const limit=sound.bitrate==='auto'?undefined:Number(sound.bitrate)
-    if(params.encodings.every(v=>v.maxBitrate===limit))return
+    let changed=false
     for(const encoding of params.encodings){
-      if(limit===undefined)delete encoding.maxBitrate
-      else encoding.maxBitrate=limit
+      if(encoding.maxBitrate!==limit){
+        if(limit===undefined)delete encoding.maxBitrate
+        else encoding.maxBitrate=limit
+        changed=true
+      }
+      if(preferVoice&&'priority' in encoding&&encoding.priority!=='high'){
+        encoding.priority='high'
+        changed=true
+      }
     }
-    await p.sender.setParameters(params)
+    if(changed)await p.sender.setParameters(params)
+  }
+  try{
+    if(p.voicePriorityUnsupported)await configure(false)
+    else{
+      try{await configure(true)}
+      catch{
+        if(current!==s||p.pc.signalingState!=='stable')return
+        p.voicePriorityUnsupported=true
+        await configure(false)
+      }
+    }
   }catch{
     if(current===s&&s.peers.get(p.user.id)===p)notice(s,'浏览器未能应用语音码率，将沿用当前码率。')
   }

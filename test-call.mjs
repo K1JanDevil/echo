@@ -144,11 +144,12 @@ try{
   await a(`window.solo=document.createElement('canvas');solo.width=320;solo.height=180
     navigator.mediaDevices.getDisplayMedia=async opts=>{window.shareOpts=opts;return solo.captureStream(10)}
     document.querySelector('[title="共享屏幕"]').click()`)
-  await a("$('#shareOptions').quality.value='720';$('#shareOptions').fps.value='15';$('#shareOptions').requestSubmit();solo.getContext('2d').fillRect(0,0,320,180)")
+  await a("$('#shareOptions').quality.value='720';$('#shareOptions').fps.value='15';$('#shareOptions').mode.value='detail';$('#shareOptions').requestSubmit();solo.getContext('2d').fillRect(0,0,320,180)")
   await wait(()=>a("$('.localPreview video')?.videoWidth===320"),'solo preview')
   assert.ok(await a("!shareOpts.audio&&shareOpts.video.height.max===720&&shareOpts.video.frameRate.max===15&&$('.liveInfo').textContent.includes('0 人观看')"))
   await a("$('.localPreview').click()")
   await wait(()=>a("$('.viewer video')?.videoWidth===320"),'solo expanded preview')
+  await wait(()=>a("current.screen.contentHint==='detail'&&$('.viewerTools small').textContent.includes('320 × 180')"),'detail mode and actual dimensions')
   await a("$('#expand').click()")
   await wait(()=>a("document.fullscreenElement===$('.viewer video')"),'full screen')
   await a("document.exitFullscreen()")
@@ -167,6 +168,19 @@ try{
     assert.ok(await run("!$('audio').paused"))
   }
   await wait(()=>a("[...current.peers.values()][0].sender.getParameters().encodings[0].maxBitrate===96000"),'offerer bitrate after answer')
+  assert.ok(await a(`(()=>{
+    const enc=[...current.peers.values()][0].sender.getParameters().encodings[0]
+    return current.track.contentHint==='speech'&&(!('priority' in enc)||enc.priority==='high')
+  })()`))
+  assert.ok(await a(`(()=>{
+    const receiver={jitterBufferTarget:null},p={voiceReceiver:receiver}
+    adaptVoiceBuffer(p,32,.05)
+    if(receiver.jitterBufferTarget!==null)return false
+    adaptVoiceBuffer(p,32,.05)
+    if(receiver.jitterBufferTarget!==80)return false
+    for(let i=0;i<4;i++)adaptVoiceBuffer(p,5,0)
+    return receiver.jitterBufferTarget===null
+  })()`))
   await a("networkInfo()")
   await wait(()=>a("$('#netStats').textContent.includes('ms')&&$('#netStats').textContent.includes('%')"),'network quality')
   await a("dlg.close()")
@@ -199,6 +213,45 @@ try{
   await b("setDeaf(true);$('.quickWatch').click()")
   await wait(()=>b("document.querySelector('video')?.videoWidth===480"),'video frames')
   await wait(()=>a("$('.liveInfo b').textContent.includes('1 人观看')"),'viewer count')
+  await wait(()=>a(`(()=>{
+    const p=[...current.peers.values()][0]
+    const enc=p.videoSender.getParameters().encodings[0]
+    return enc.maxBitrate===3600000&&enc.maxFramerate===30&&p.outgoingScreen?.width===480
+  })()`),'screen sender limits and measured frames')
+  await wait(()=>b("$('.viewerTools small').textContent.includes('480 × 270')&&$('.viewerTools small').textContent.includes('fps')"),'measured receive quality')
+  assert.ok(await a(`(()=>{
+    const p={},s={captureHeight:1080,captureFps:30,captureMode:'detail',peers:new Map()}
+    const congested={capacity:1400000,bitrate:1200000}
+    adaptScreenQuality(s,p,congested)
+    if(p.shareLevel)return false
+    adaptScreenQuality(s,p,congested)
+    const detail=screenEncoding(s,p.shareLevel)
+    s.captureMode='motion'
+    const motion=screenEncoding(s,p.shareLevel)
+    if(p.shareLevel!==1||detail.scaleResolutionDownBy!==1||detail.maxFramerate>=30||
+      motion.scaleResolutionDownBy<=1||motion.maxFramerate!==30)return false
+    for(let i=0;i<4;i++)adaptScreenQuality(s,p,{capacity:2200000,bitrate:800000})
+    if(p.shareLevel!==1)return false
+    for(let i=0;i<4;i++)adaptScreenQuality(s,p,{capacity:4000000,bitrate:800000})
+    return p.shareLevel===0
+  })()`))
+  assert.ok(await a(`(async()=>{
+    const s=current,p=[...s.peers.values()][0],track=p.videoSender.track
+    let updated=false
+    queue(p,async()=>{
+      p.shareLevel=1
+      await applyScreenQuality(s,p)
+      const reduced=p.videoSender.getParameters().encodings[0]
+      p.shareLevel=0
+      await applyScreenQuality(s,p)
+      const restored=p.videoSender.getParameters().encodings[0]
+      updated=reduced.maxBitrate===2340000&&reduced.maxFramerate===20&&
+        restored.maxBitrate===3600000&&restored.maxFramerate===30&&p.videoSender.track===track
+    })
+    await p.work
+    return updated
+  })()`))
+  console.log('PASS: voice priority, jitter buffer recovery, adaptive sharing tiers and quality stats')
   assert.ok(await b("!$('.viewer video').srcObject.getAudioTracks()[0].enabled"))
   await b('setDeaf(false)')
   assert.ok(await b("!$('.watch video')"))

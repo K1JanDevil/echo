@@ -307,6 +307,8 @@ function receive(s,event){
       if(s.screen&&video)screenSignal(s,p,{screen:true})
     }
     await applyVoiceRate(s,p)
+    p.appliedScreenQuality=null
+    await applyScreenQuality(s,p)
   })
   if(type==='attachmentRemoved'){
     s.changes++

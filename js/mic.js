@@ -5,6 +5,7 @@ async function getMic(options){
     echoCancellation,noiseSuppression,autoGainControl,...(input?{deviceId:{exact:input}}:{})
   }})
   const [track]=stream.getAudioTracks()
+  if('contentHint' in track)track.contentHint='speech'
   track.enabled=false
   return track
 }
