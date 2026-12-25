@@ -1021,7 +1021,7 @@ test('calls reach a closed phone through encrypted push',async t=>{
     return new Response(null,{status})
   }
   const start=async()=>{
-    server=createServer([],{database:file,push})
+    server=createServer([],{database:file,push,pushDelay:120})
     await new Promise(done=>server.listen(port,'127.0.0.1',done))
     port=server.address().port
   }
@@ -1106,4 +1106,39 @@ test('calls reach a closed phone through encrypted push',async t=>{
   await asA('call',{action:'end',call:ringing.id})
   assert.deepEqual(await take(),['phone call 小明'],'logged out and expired addresses get nothing more')
   assert.equal((await asB('push',{action:'key'})).body.on,false)
+
+  // Every unanswered call left a line in the private chat; declined ones count as read
+  status=201
+  let thread=(await asB('friends',{action:'thread',target:from})).body
+  assert.ok(thread.messages.length>5&&thread.messages.every(m=>m.call==='missed'&&m.sender===from))
+  assert.equal(thread.unread,thread.messages.length-1)
+  const contact=async()=>(await asB('friends',{})).body.contacts[0]
+  assert.equal((await contact()).missed,true)
+  const mid=thread.messages[0].mid
+  for(const operation of ['edit','remove'])assert.equal((await asA('friends',{action:'change',target:to,mid,operation,text:'x'})).status,403)
+  await asB('friends',{action:'markAllRead',target:from})
+  assert.equal((await contact()).missed,false)
+
+  // Private messages: only when switched on, unread after a moment, and not muted
+  const pause=()=>new Promise(done=>setTimeout(done,300)),say=()=>asA('friends',{action:'send',target:to,text:'hi'})
+  await asB('push',{action:'on',subscription:good})
+  await say();await pause()
+  assert.deepEqual(await take(),[],'calls only')
+  await asB('push',{action:'on',subscription:good,dm:true})
+  await asB('friends',{action:'markAllRead',target:from})
+  // The first message above started the one-minute pause for this friend, so start afresh
+  await stop();await start()
+  await say()
+  await asB('friends',{action:'markAllRead',target:from});await pause()
+  assert.deepEqual(await take(),[],'read in time')
+  await asB('friends',{action:'settings',target:from,alias:'',muted:true})
+  await say();await pause()
+  assert.deepEqual(await take(),[],'muted friend')
+  await asB('friends',{action:'settings',target:from,alias:'',muted:false})
+  await say();await say();await pause()
+  assert.equal(got[0].unread,3)
+  assert.equal(got[0].from,from)
+  assert.deepEqual(await take(),['phone dm 小明'],'several messages give one notice')
+  await say();await pause()
+  assert.deepEqual(await take(),[],'at most one a minute')
 })

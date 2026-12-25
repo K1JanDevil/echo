@@ -96,7 +96,7 @@ async function subscribePush(){
   }
   try{subscription??=await pushManager.subscribe({userVisibleOnly:true,applicationServerKey:wanted})}
   catch{throw Error('无法连接浏览器的推送服务，此设备暂时不能接收推送')}
-  await pushRequest('on',{subscription,quiet:prefs.quiet})
+  await pushRequest('on',{subscription,quiet:prefs.quiet,dm:prefs.dm})
 }
 // Push addresses change now and then, so every visit hands in the current one
 let pushSynced=''
@@ -118,11 +118,11 @@ async function togglePush(box,status){
       status.textContent='正在开启…'
       await subscribePush()
       rememberPush(id)
-      status.textContent='已开启，建议点「测试来电推送」确认能收到。'
+      status.textContent='已开启，建议点「测试推送」确认能收到。'
     }else{
       await pushRequest('off')
       rememberPush('')
-      status.textContent='已关闭来电推送。'
+      status.textContent='已关闭推送。'
       navigator.serviceWorker.ready.then(worker=>worker.pushManager.getSubscription()).then(old=>old?.unsubscribe()).catch(()=>{})
     }
   }catch(error){box.checked=!wanted;status.textContent=error.message}

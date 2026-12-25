@@ -155,6 +155,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       PRAGMA user_version=1;
       COMMIT;`)
   }
+  if(!all('PRAGMA table_info(push_devices)').some(c=>c.name==='dm'))db.exec('ALTER TABLE push_devices ADD COLUMN dm INTEGER NOT NULL DEFAULT 0')
   const push=pushService({get,run,all},live.push)
   const pushTests=new Map()
   // A device that takes calls while Echo is closed has to stay logged in
@@ -209,7 +210,12 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     calls.delete(c.to)
     closeVoice(c.id)
     // Replaces the ringing notice on phones: missed, or dealt with on another device
-    if(!c.accepted)push.send(c.to,{kind:by?'handled':'missed',name:profile(c.from).nick},{ttl:by?60:43200,topic:c.id},by)
+    if(c.accepted)return
+    push.send(c.to,{kind:by?'handled':'missed',name:profile(c.from).nick,from:c.from},{ttl:by?60:43200,topic:c.id},by)
+    // Leaves a line in their private chat; a declined call was seen, so it does not count as unread
+    const pair=[c.from,c.to].sort().join(':')
+    if(!blocked(pair)&&get('SELECT accepted FROM links WHERE pair=?',pair)?.accepted)
+      run('INSERT INTO private_messages(pair,sender,body,created,extras,unread) VALUES(?,?,?,?,?,?)',pair,c.from,'未接通的语音呼叫',Date.now(),'{"call":"missed"}',by?0:1)
   }
   const blocked=pair=>!!get('SELECT 1 FROM blocks WHERE pair=?',pair)
   function callState(id){
@@ -221,6 +227,25 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(blocked(pair)){finishCall(c);return null}
     other.nick=get('SELECT alias FROM contact_settings WHERE pair=? AND owner=?',pair,id)?.alias||other.nick
     return {id:c.id,incoming,accepted:c.accepted,ring:c.ring,other}
+  }
+  // Private messages are pushed after a short wait, unless they were read on some device by then.
+  // A lively chat gives at most one notice a minute.
+  const waiting=new Map()
+  function pushPrivate(pair,from){
+    const to=pair.split(':').find(id=>id!==from),key=to+from,entry=waiting.get(key)||{last:0}
+    if(entry.timer||!push.reaches(to))return
+    waiting.set(key,entry)
+    entry.timer=setTimeout(()=>{
+      entry.timer=null
+      const {unread}=privateUnread(pair,to,from)
+      const muted=get('SELECT muted FROM contact_settings WHERE pair=? AND owner=?',pair,to)?.muted
+      if(!unread||muted||blocked(pair)||!get('SELECT accepted FROM links WHERE pair=?',pair)?.accepted){
+        waiting.delete(key)
+        return
+      }
+      entry.last=Date.now()
+      push.send(to,{kind:'dm',name:profile(from).nick,from,unread},{ttl:43200,topic:'message'})
+    },Math.max(live.pushDelay,entry.last+60000-Date.now())).unref()
   }
   const presence=id=>get('SELECT mode,signature FROM availability WHERE account=?',id)||{mode:'online',signature:''}
   function callAction(id,data,device){
@@ -370,6 +395,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         p.mode=p.online?mode:'offline'
         p.signature=signature
         p.unread=privateUnread(link.pair,id,other).unread
+        p.missed=!!p.unread&&!!get("SELECT json_extract(extras,'$.call') AS call FROM private_messages WHERE pair=? AND sender=? ORDER BY id DESC LIMIT 1",link.pair,other)?.call
       }
       return p
     })
@@ -727,6 +753,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       const row=get(`SELECT * FROM ${table} WHERE ${scope}=? AND id=?`,key,data.mid)
       check(row,'消息已过期',404)
       let meta={author:row.sender,...JSON.parse(row.extras)}
+      check(!dm||!meta.call||!['edit','remove'].includes(data.operation),'通话记录不能编辑或撤回',403)
       if(!dm&&data.operation==='pin'){
         check(['owner','admin'].includes(role(get('SELECT space FROM channels WHERE id=?',key).space,actor)),'仅服主和管理员可以置顶',403)
         check(!meta.removed&&typeof data.pinned==='boolean')
@@ -820,6 +847,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function recordPrivate(pair,id,text,reply){
     const extras=JSON.stringify({reply:reference('private_messages','pair',pair,reply)})
     const row=run('INSERT INTO private_messages(pair,sender,body,created,extras) VALUES(?,?,?,?,?)',pair,id,text,Date.now(),extras)
+    pushPrivate(pair,id)
     return row.lastInsertRowid
   }
   function record(key,name,text,author,reply){
@@ -969,7 +997,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       if(action==='on'){
         const subscription=readSubscription(data.subscription)
         check(subscription,'此浏览器的推送服务不受支持')
-        push.save(active.device,id,subscription,data.quiet===true,'https://'+req.headers.host)
+        push.save(active.device,id,subscription,data.quiet===true,data.dm===true,'https://'+req.headers.host)
         extend()
       }else if(action==='off'){
         push.remove(active.device)
@@ -1220,6 +1248,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   return {api,channel,channelPage,messageContext,record,markRead,markChannelUnread,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
     for(const s of sessions.values())clearTimeout(s.timer)
     for(const c of calls.values())clearTimeout(c.timer)
+    for(const {timer} of waiting.values())clearTimeout(timer)
     db.close()
   }}
 }

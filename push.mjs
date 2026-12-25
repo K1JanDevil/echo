@@ -73,12 +73,12 @@ export function pushService({get,run,all},request=fetch){
     enabled:device=>!!get('SELECT 1 FROM push_devices WHERE device=?',device),
     reaches:account=>!!get('SELECT 1 FROM push_devices WHERE account=? AND quiet=0',account),
     remove:device=>run('DELETE FROM push_devices WHERE device=?',device),
-    save(device,account,{endpoint,p256dh,auth},quiet,site){
+    save(device,account,{endpoint,p256dh,auth},quiet,dm,site){
       run('DELETE FROM push_devices WHERE endpoint=? AND device<>?',endpoint,device)
-      run('INSERT OR REPLACE INTO push_devices VALUES(?,?,?,?,?,?,?)',device,account,endpoint,p256dh,auth,quiet?1:0,site)
+      run('INSERT OR REPLACE INTO push_devices(device,account,endpoint,p256dh,auth,quiet,dm,site) VALUES(?,?,?,?,?,?,?,?)',device,account,endpoint,p256dh,auth,quiet?1:0,dm?1:0,site)
     },
     send(account,message,options,except){
-      for(const row of all('SELECT * FROM push_devices WHERE account=? AND quiet=0',account))if(row.device!==except)post(row,message,options)
+      for(const row of all('SELECT * FROM push_devices WHERE account=? AND quiet=0',account))if(row.device!==except&&(message.kind!=='dm'||row.dm))post(row,message,options)
     },
     test(device){
       const row=get('SELECT * FROM push_devices WHERE device=?',device)

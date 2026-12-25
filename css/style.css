@@ -220,6 +220,7 @@ dialog.viewer{width:min(1000px,95vw);padding:14px}
 .chatDate::before,.chatDate::after{content:"";flex:1;height:1px;background:var(--line)}
 .unreadDivider{display:flex;align-items:center;gap:8px;padding:6px 0;color:var(--accent-ink);font-size:12px;font-weight:600;flex:none}
 .unreadDivider::before,.unreadDivider::after{content:"";flex:1;height:1px;background:currentColor}
+.callNote::before{content:'☎ ';font-family:'Segoe UI Symbol',sans-serif}
 .messageMore{float:right;padding:3px 7px;color:var(--sub);font-size:12px;letter-spacing:1px}
 .quote,.vote,.replyDraft{background:var(--surface-2);border-radius:8px;padding:5px 9px;margin:5px 0;color:var(--sub);font-size:12px}
 .quote,.replyDraft{border-left:3px solid var(--accent);overflow-wrap:anywhere}

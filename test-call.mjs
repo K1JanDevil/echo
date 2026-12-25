@@ -1073,7 +1073,7 @@ async function testCall(){
   // Browsers slow timers to one a minute in the background, so news must arrive without any timer
   await b(`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));
     window.savedTimers=[setTimeout];window.heldUnread=contacts[0].unread`)
-  await wait(()=>b('followed.live'),'background page keeps listening')
+  await wait(()=>b('followed.live&&followed.space===activeSpace()?.id'),'background page keeps listening')
   await b('window.setTimeout=()=>0')
   await a("socialRequest({action:'send',target:contacts[0].id,text:'后台消息'}).then(()=>1)")
   await wait(()=>b('contacts[0].unread>heldUnread'),'message reaches a background page without timers')

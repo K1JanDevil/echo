@@ -2,7 +2,7 @@
 // Network first: online visits always get the current files; the cache is only a fallback.
 // Calls, chat and uploads are POST requests and never pass through here.
 const CACHE_PREFIX='echo-shell-'
-const CACHE=CACHE_PREFIX+'v40'
+const CACHE=CACHE_PREFIX+'v41'
 const SHELL=['/','/css/style.css',...['account','security','channels','community','dashboard','discovery','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','web','main'].map(name=>'/js/'+name+'.js'),
   '/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png']
 
@@ -39,7 +39,7 @@ self.addEventListener('fetch',event=>{
   })())
 })
 
-// Calls that arrive while Echo is closed. Every push must show something, or browsers withdraw the permission;
+// Calls and private messages that arrive while Echo is closed. Every push must show something, or browsers withdraw the permission;
 // only a page that is on screen already shows the call itself.
 self.addEventListener('push',event=>{
   let data={}
@@ -49,7 +49,8 @@ self.addEventListener('push',event=>{
     call:[name+' 来电','邀请你语音通话，点按打开 Echo 接听'],
     missed:['未接来电',name+' 呼叫过你'],
     handled:['来电已处理','已在其他设备上接听或拒绝'],
-    test:['Echo','测试成功，此设备能收到来电通知']
+    dm:[name,data.unread>1?`有 ${Number(data.unread)} 条未读私信`:'发来一条私信'],
+    test:['Echo','测试成功，此设备能收到通知']
   }[data.kind]||['Echo','有新动态']
   event.waitUntil((async()=>{
     const pages=await self.clients.matchAll({type:'window',includeUncontrolled:true})
@@ -58,8 +59,8 @@ self.addEventListener('push',event=>{
       for(const shown of await self.registration.getNotifications({tag:'call'}))shown.close()
       return
     }
-    const call=data.kind==='call',silent=data.kind==='handled'
-    await self.registration.showNotification(title,{body,tag:'call',renotify:!silent,silent,requireInteraction:call,
+    const call=data.kind==='call',tag=data.kind==='dm'?'message':'call',silent=data.kind==='handled'
+    await self.registration.showNotification(title,{body,tag,data:{from:['dm','missed'].includes(data.kind)?data.from:''},renotify:!silent,silent,requireInteraction:call,
       icon:'/icons/icon-192.png',...(call&&{vibrate:[500,300,500,300,500,300,500]})})
   })())
 })
@@ -68,6 +69,9 @@ self.addEventListener('notificationclick',event=>{
   event.notification.close()
   event.waitUntil((async()=>{
     const [open]=await self.clients.matchAll({type:'window',includeUncontrolled:true})
-    return open?open.focus():self.clients.openWindow('/')
+    const from=event.notification.data?.from
+    if(!open)return self.clients.openWindow(from?'/#dm='+from:'/')
+    if(from)open.postMessage({openDm:from})
+    return open.focus()
   })())
 })

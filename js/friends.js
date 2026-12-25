@@ -300,6 +300,20 @@ async function loadThread(text,reply){
     if(contact){contact.unread=unread;updateBadge()}
   }
 }
+// A tapped notification names the friend, in the address of a new page or by message to an open one
+let noticeFrom=location.hash.match(/^#dm=([\w-]{24})$/)?.[1]
+if(noticeFrom)history.replaceState(null,'',location.pathname)
+function openFromNotice(){
+  if(!noticeFrom||callBox.open)return
+  const id=noticeFrom
+  noticeFrom=''
+  if(contacts.some(c=>c.id===id&&c.status==='friend'))openConversation(id)
+}
+navigator.serviceWorker?.addEventListener('message',event=>{
+  if(!event.data?.openDm)return
+  noticeFrom=event.data.openDm
+  openFromNotice()
+})
 async function refreshFriends(force=false){
   if(!accountState.me||(!force&&refreshing))return
   const seq=revision
@@ -315,10 +329,11 @@ async function refreshFriends(force=false){
       const reading=conversation===c.id&&readingChat($('#thread'))
       return previous&&!c.muted&&c.unread>previous.unread&&!reading
     })
-    if(newMessage)notifyChat('dm',newMessage.alias||newMessage.nick,false,false,newMessage.id)
+    if(newMessage)notifyChat('dm',newMessage.alias||newMessage.nick,false,false,newMessage.id,newMessage.missed)
     const friends=new Set(result.contacts.filter(c=>c.status==='friend').map(c=>'dm:'+c.id))
     for(const key of chatDrafts.keys())if(key.startsWith('dm:')&&!friends.has(key))chatDrafts.delete(key)
     updateContacts(result)
+    openFromNotice()
     if(!dlg.open)return
     contactRows()
     if($('#thread')){

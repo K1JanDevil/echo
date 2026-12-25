@@ -359,7 +359,7 @@ function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=fal
       const badges=[...new Set(votes)].map(v=>'<span class="vote">'+esc(v)+' '+votes.filter(x=>x===v).length+'</span>').join('')
       const tags=(message.pinned?'<small class="msgTag">置顶</small>':'')+(mentionsMe(message)?'<small class="msgTag">@我</small>':'')
       const attachment=message.fileRemoved?'<div class="muted attachmentRemoved">附件已移除</div>':attachmentCard(message.file)
-      body=more+tags+quote+esc(message.body??message.text??'')+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
+      body=more+tags+quote+(message.call?`<span class="callNote">${message.sender===actor?'对方未接听':'未接来电'}</span>`:esc(message.body??message.text??''))+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
     }
     if(mid&&contextLinks)body+=`<button type="button" class="contextLink" data-context="${esc(mid)}">查看上下文</button>`
     const meta=target?'':`<div class="chatMeta"><b>${esc(message.name)}</b>${time}</div>`
@@ -615,7 +615,7 @@ function messageTools(area,form,tools,target,room){
       (canRespond?'<button data-op="reply">回复</button>':'')+
       (persistent?'<button data-op="markUnread">标为未读</button>':'')+
       (canRespond&&pins&&['owner','admin'].includes(activeSpace().role)?'<button data-op="pin">'+(m.pinned?'取消置顶':'置顶')+'</button>':'')+
-      (canRespond&&actor&&m.author===actor?'<button data-op="edit">编辑</button><button data-op="remove">撤回</button>':'')+
+      (canRespond&&actor&&m.author===actor&&!m.call?'<button data-op="edit">编辑</button><button data-op="remove">撤回</button>':'')+
       '<button data-op="cancel">取消</button><small role="alert"></small>'
     box.querySelector('p').textContent=messageSummary(m)
     for(const emoji of canRespond?['👍','❤️','😂','🎉']:[]){
