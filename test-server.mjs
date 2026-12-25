@@ -584,6 +584,10 @@ test('durable accounts, role boundaries, channel history and restart',async t=>{
   assert.deepEqual(thread.messages.at(-1).file,dmFile)
   await b.api({...ba,action:'read',through:thread.messages.at(-2).id})
   assert.equal((await b.api(ba)).contacts[0].unread,1)
+  assert.equal((await b.api(ba)).contacts[0].online,true,'recent activity counts across a restart')
+  await a.api({op:'login'})
+  await a.api({op:'security',viewer:alice,action:'others'})
+  await a.api({op:'logout'})
   assert.equal((await b.api(ba)).contacts[0].online,false)
   await a.api({op:'login'})
   const personal={op:'storage',viewer:alice}
@@ -801,4 +805,54 @@ test('accounts get different avatar colours, older ones are spread out once',asy
   await app.close()
   unlinkSync(file)
   rmdirSync(dir)
+})
+
+test('logins survive a restart, ended and expired ones do not',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'echo-logins-')),file=join(dir,'echo.sqlite')
+  let server,port=0
+  t.after(async()=>{if(server.listening)await stop();unlinkSync(file);rmdirSync(dir)})
+  const start=async()=>{
+    server=createServer([],{database:file})
+    await new Promise(done=>server.listen(port,'127.0.0.1',done))
+    port=server.address().port
+  }
+  const stop=()=>{server.closeAllConnections();return new Promise(done=>server.close(done))}
+  const call=async(data,cookie='')=>{
+    const res=await fetch('http://127.0.0.1:'+port+'/account',{method:'POST',headers:{'content-type':'application/json',connection:'close',cookie},body:JSON.stringify(data)})
+    return {status:res.status,state:res.ok?await res.json():null,cookie:res.headers.get('set-cookie')?.split(';')[0]}
+  }
+  const pass='password-1',login=async()=>(await call({op:'login',login:'keeper',pass})).cookie
+  const first=await (async()=>{await start();return call({op:'register',login:'keeper',pass,nick:'K'})})()
+  const viewer=first.state.me.id,main=first.cookie
+  const security=(cookie,action,extra)=>call({op:'security',viewer,action,...extra},cookie)
+  const out=await login(),revoked=await login(),expired=await login(),phone=await login()
+  await call({op:'logout'},out)
+  const {device}=(await security(revoked,'list')).state.devices.find(d=>d.current)
+  await security(main,'revoke',{device})
+  const before=(await security(main,'list')).state
+  assert.equal(before.devices.length,3)
+  await stop()
+  const db=new DatabaseSync(file)
+  const raw=JSON.stringify(db.prepare('SELECT * FROM logins').all())
+  for(const cookie of [main,phone])assert.ok(!raw.includes(cookie.split('=')[1]),'the cookie itself is never stored')
+  const {createHash}=await import('node:crypto')
+  db.prepare('UPDATE logins SET until=? WHERE key=?').run(Date.now()-1,createHash('sha256').update(expired.split('=')[1]).digest('hex'))
+  db.close()
+  await start()
+  assert.equal((await call({op:'state'},main)).state.me.login,'keeper')
+  const after=(await security(main,'list')).state
+  assert.equal(after.devices.length,2)
+  assert.deepEqual(after.alert,before.alert,'the new login notice is kept')
+  assert.deepEqual(after.devices.map(d=>d.until).sort(),before.devices.filter(d=>after.devices.some(x=>x.device===d.device)).map(d=>d.until).sort(),'a restart does not extend a login')
+  for(const cookie of [out,revoked,expired])assert.equal((await security(cookie,'list')).status,401)
+  await security(main,'ack',{device:after.alert.device})
+  const changed=await security(main,'password',{currentPass:pass,newPass:'password-2'})
+  assert.equal(changed.status,200)
+  await stop()
+  await start()
+  assert.equal((await security(main,'list')).status,401)
+  assert.equal((await security(phone,'list')).status,401)
+  const last=(await security(changed.cookie,'list')).state
+  assert.equal(last.devices.length,1)
+  assert.equal(last.alert,undefined)
 })

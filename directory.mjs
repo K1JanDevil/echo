@@ -112,6 +112,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     CREATE TABLE IF NOT EXISTS private_unread_marks(
       pair TEXT REFERENCES links ON DELETE CASCADE,account TEXT REFERENCES accounts,
       marked INTEGER,readVersion INTEGER NOT NULL,PRIMARY KEY(pair,account));
+    CREATE TABLE IF NOT EXISTS logins(
+      key TEXT PRIMARY KEY,account TEXT NOT NULL REFERENCES accounts,device TEXT NOT NULL,
+      label TEXT NOT NULL,network TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL,
+      until INTEGER NOT NULL,alert TEXT);
   `)
   const get=(sql,...args)=>db.prepare(sql).get(...args)
   const all=(sql,...args)=>db.prepare(sql).all(...args)
@@ -145,6 +149,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const s=sessions.get(key)
     if(!s)return
     sessions.delete(key)
+    run('DELETE FROM logins WHERE key=?',key)
     clearTimeout(s.timer)
     live.revoke?.(s.device)
     const call=calls.get(s.id)
@@ -154,9 +159,20 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const key=hash(value)
     clearTimeout(s.timer)
     s.until=Date.now()+86400000
-    s.timer=setTimeout(()=>revoke(key),86400000).unref()
+    keep(key,s)
+    remember(key,s)
+  }
+  function keep(key,s){
+    s.timer=setTimeout(()=>revoke(key),s.until-Date.now()).unref()
     sessions.set(key,s)
   }
+  // Only the hash of the cookie is stored, so the database alone cannot be used to log in.
+  function remember(key,s){
+    s.saved=s.seen
+    run('INSERT OR REPLACE INTO logins VALUES(?,?,?,?,?,?,?,?,?)',key,s.id,s.device,s.label,s.network,s.created,s.seen,s.until,s.alert?JSON.stringify(s.alert):null)
+  }
+  run('DELETE FROM logins WHERE until<=?',Date.now())
+  for(const {key,account:id,alert,...row} of all('SELECT * FROM logins'))keep(key,{id,...row,saved:row.seen,...(alert&&{alert:JSON.parse(alert)})})
   function devices(s){
     const list=[]
     for(const item of sessions.values()){
@@ -860,7 +876,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       const value=token()
       revoke(key)
       const created=Date.now(),device=token(),details=deviceInfo(req)
-      for(const other of sessions.values())if(other.id===uid)other.alert={device,created,...details}
+      for(const [k,other] of sessions)if(other.id===uid){
+        other.alert={device,created,...details}
+        remember(k,other)
+      }
       issue(value,{id:uid,device,created,seen:created,...details})
       setCookie(value,86400)
       return info(uid)
@@ -869,11 +888,15 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     check(id,'请重新登录',401)
     const active=sessions.get(key)
     active.seen=Date.now()
+    if(active.seen-active.saved>60000)remember(key,active)
     if(op==='security'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
       const {action}=data
       if(action==='ack'){
-        if(active.alert?.device===data.device)delete active.alert
+        if(active.alert?.device===data.device){
+          delete active.alert
+          remember(key,active)
+        }
       }else if(action==='password'){
         const {currentPass,newPass}=data
         check([currentPass,newPass].every(v=>typeof v==='string'&&v.length>=8&&v.length<=128),'密码需为 8 至 128 个字符')
@@ -883,7 +906,12 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         check(valid,'当前密码不正确',403)
         const salt=token(),secret=await derive(newPass,salt,64)
         check(session(req).id===id,'请重新登录',401)
-        check(run('UPDATE accounts SET salt=?,secret=? WHERE id=? AND salt=?',salt,secret,id,row.salt).changes,'密码已变更，请重试',409)
+        // Old logins must not outlive the old password, even if the server stops right here.
+        db.exec('BEGIN IMMEDIATE')
+        const changed=run('UPDATE accounts SET salt=?,secret=? WHERE id=? AND salt=?',salt,secret,id,row.salt).changes
+        if(changed)run('DELETE FROM logins WHERE account=?',id)
+        db.exec('COMMIT')
+        check(changed,'密码已变更，请重试',409)
         sessions.delete(key)
         const value=token()
         issue(value,active)
