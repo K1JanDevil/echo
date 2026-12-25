@@ -637,7 +637,7 @@ dialog:has(#chatCall) #messages{min-height:20dvh;max-height:44dvh;padding:0 3px}
   dialog:has(#chatCall) :is(#messages,#thread){flex:1;min-height:110px;max-height:none;height:auto;scrollbar-width:thin}
   dialog:has(#chatCall) #panel>*:not(#messages,#thread){flex-shrink:0}
 }
-@media(max-width:460px){dialog{padding:16px}.manageRow{flex-wrap:wrap}.manageRow .contactName{min-width:55%}.member{gap:6px}#panel .primary{padding:10px 14px}dialog:has(#chatCall){padding:14px}#chatCall{margin:8px 0;padding:8px 10px}}
+@media(max-width:460px){.entry{flex-wrap:wrap}.entry span{flex-basis:100%}dialog{padding:16px}.manageRow{flex-wrap:wrap}.manageRow .contactName{min-width:55%}.member{gap:6px}#panel .primary{padding:10px 14px}dialog:has(#chatCall){padding:14px}#chatCall{margin:8px 0;padding:8px 10px}}
 .composer.readOnly .mentionPick{display:none}
 .msgTag,.channelUnread,.composer .pins[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-ink)}
 .msgTag,.channelUnread{font-size:12px;border-radius:8px;padding:2px 6px;white-space:nowrap;margin-right:4px}
