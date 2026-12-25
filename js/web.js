@@ -70,6 +70,76 @@ async function askNotify(box,status){
   status.textContent='浏览器未允许通知，请在网站权限中开启后重试。'
 }
 
+// Calls while Echo is closed: the browser's push service wakes the service worker.
+// Chosen per account on this device, so another person logging in here is not switched on too.
+const canPush=canNotify&&'PushManager' in window
+let pushAccount=''
+try{pushAccount=localStorage.getItem('echo.push')||''}catch{}
+function rememberPush(account){
+  pushAccount=account
+  try{localStorage.setItem('echo.push',account)}catch{}
+}
+async function pushRequest(action,extra){
+  const response=await post('/account',{op:'push',viewer:accountState.me?.id,action,...extra},{signal:AbortSignal.timeout(20000)})
+  if(!response.ok)throw Error(await response.text()||'推送设置失败')
+  return response.json()
+}
+async function subscribePush(){
+  const {pushManager}=await navigator.serviceWorker.ready
+  const {key}=await pushRequest('key')
+  const wanted=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))
+  let subscription=await pushManager.getSubscription()
+  const used=new Uint8Array(subscription?.options.applicationServerKey||0)
+  if(subscription&&String(used)!==String(wanted)){
+    await subscription.unsubscribe()
+    subscription=null
+  }
+  try{subscription??=await pushManager.subscribe({userVisibleOnly:true,applicationServerKey:wanted})}
+  catch{throw Error('无法连接浏览器的推送服务，此设备暂时不能接收推送')}
+  await pushRequest('on',{subscription,quiet:prefs.quiet})
+}
+// Push addresses change now and then, so every visit hands in the current one
+let pushSynced=''
+async function syncPush(){
+  const id=accountState.me?.id
+  if(!id){pushSynced='';return}
+  if(!canPush||pushAccount!==id||pushSynced===id||Notification.permission!=='granted')return
+  pushSynced=id
+  try{await subscribePush()}catch{pushSynced=''}
+}
+async function togglePush(box,status){
+  const wanted=box.checked,id=accountState.me?.id
+  if(box.busy)return
+  box.busy=box.disabled=true
+  try{
+    if(wanted){
+      await askNotify(box,status)
+      if(!box.checked)return
+      status.textContent='正在开启…'
+      await subscribePush()
+      rememberPush(id)
+      status.textContent='已开启，建议点「测试来电推送」确认能收到。'
+    }else{
+      await pushRequest('off')
+      rememberPush('')
+      status.textContent='已关闭来电推送。'
+      navigator.serviceWorker.ready.then(worker=>worker.pushManager.getSubscription()).then(old=>old?.unsubscribe()).catch(()=>{})
+    }
+  }catch(error){box.checked=!wanted;status.textContent=error.message}
+  finally{
+    box.busy=box.disabled=false
+    if(box.isConnected)$('#testPush').hidden=!box.checked
+  }
+}
+async function testPush(button,status){
+  button.disabled=true
+  try{
+    const {sent}=await pushRequest('test')
+    status.textContent=sent?'已发出，几秒内应弹出通知。没有弹出说明系统或网络拦截了推送。':'推送服务没有接受，请关闭后重新开启。'
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+}
+
 // Invitations through the phone's own share sheet
 function shareButton(input,after){
   if(!navigator.share||inDesktop)return

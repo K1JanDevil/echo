@@ -33,7 +33,7 @@ function mediaType(bytes){
   if(/^47494638(37|39)61/.test(prefix))return 'image/gif'
   return 'application/octet-stream'
 }
-export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUrls=[],turnTtl=3600,database=':memory:'}={}){
+export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUrls=[],turnTtl=3600,database=':memory:',push}={}){
   if(!Array.isArray(iceServers)||!Array.isArray(turnUrls)||Boolean(turnSecret)!==Boolean(turnUrls.length))
     throw Error('检查 ICE_SERVERS、TURN_SECRET 和 TURN_URLS 配置')
   if(turnUrls.some(url=>typeof url!=='string'||!/^turns?:[^\s]+$/.test(url)))throw Error('TURN_URLS 需要 turn: 或 turns: 地址')
@@ -65,6 +65,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       }
     }
   },{
+    push,
     attachmentRemoved(channel,mid,fileId){
       const peers=rooms.get('channel:'+channel)?.members
       for(const member of peers?.values()||[])member.send({type:'attachmentRemoved',mid,fileId})

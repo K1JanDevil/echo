@@ -42,7 +42,7 @@ function showCall(call){
   callBox.showModal()
   if(incoming&&!prefs.quiet)systemNotify(other.nick+' 邀请你语音通话','call')
   if(incoming){ring();ringTimer=setInterval(ring,3500)}
-  callTimer=setTimeout(()=>{if(pendingCall?.id===call.id)callAction('end')},31000)
+  callTimer=setTimeout(()=>{if(pendingCall?.id===call.id)callAction('end')},(call.ring||30000)+1000)
 }
 callBox.oncancel=e=>{e.preventDefault();callAction('end')}
 function startDirect(call){

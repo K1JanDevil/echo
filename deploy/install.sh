@@ -11,7 +11,7 @@ trap 'echo "第 $LINENO 行执行失败，安装没有完成。" >&2' ERR
 domain=${1:-}
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 app=/opt/echo conf=/etc/echo data=/var/lib/echo
-appFiles=(server.mjs directory.mjs login-guard.mjs index.html sw.js manifest.webmanifest js css icons)
+appFiles=(server.mjs directory.mjs login-guard.mjs push.mjs index.html sw.js manifest.webmanifest js css icons)
 
 [[ $EUID -eq 0 ]] || die '请用 sudo 运行'
 [[ $domain =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die '用法：sudo bash deploy/install.sh 小写域名'

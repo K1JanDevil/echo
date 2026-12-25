@@ -3,6 +3,7 @@ import {randomBytes,scrypt,timingSafeEqual,createHash} from 'node:crypto'
 import {promisify} from 'node:util'
 
 import {loginGuard} from './login-guard.mjs'
+import {pushService,readSubscription} from './push.mjs'
 
 const derive=promisify(scrypt)
 const token=()=>randomBytes(18).toString('base64url')
@@ -57,6 +58,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     CREATE TABLE IF NOT EXISTS members(
       space TEXT REFERENCES spaces,account TEXT REFERENCES accounts,role TEXT,
       PRIMARY KEY(space,account));
+    CREATE TABLE IF NOT EXISTS push_key(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS push_devices(
+      device TEXT PRIMARY KEY,account TEXT REFERENCES accounts,endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL,auth TEXT NOT NULL,quiet INTEGER NOT NULL,site TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS space_bans(
       space TEXT REFERENCES spaces,account TEXT REFERENCES accounts,actor TEXT NOT NULL,created INTEGER NOT NULL,
       PRIMARY KEY(space,account));
@@ -150,6 +155,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       PRAGMA user_version=1;
       COMMIT;`)
   }
+  const push=pushService({get,run,all},live.push)
+  const pushTests=new Map()
+  // A device that takes calls while Echo is closed has to stay logged in
+  const day=86400000,term=s=>push.enabled(s.device)?30*day:day
   const sessions=new Map()
   const passwordGuard=loginGuard()
   function revoke(key){
@@ -158,6 +167,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     sessions.delete(key)
     run('DELETE FROM logins WHERE key=?',key)
     clearTimeout(s.timer)
+    push.remove(s.device)
     live.revoke?.(s.device)
     const call=calls.get(s.id)
     if(call?.caller===s.device||call?.answerer===s.device)finishCall(call)
@@ -165,12 +175,13 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   function issue(value,s){
     const key=hash(value)
     clearTimeout(s.timer)
-    s.until=Date.now()+86400000
+    s.until=Date.now()+term(s)
     keep(key,s)
     remember(key,s)
   }
   function keep(key,s){
-    s.timer=setTimeout(()=>revoke(key),s.until-Date.now()).unref()
+    // Timers hold at most 24 days, so a longer login is checked again on the way
+    s.timer=setTimeout(()=>s.until>Date.now()?keep(key,s):revoke(key),Math.min(s.until-Date.now(),20*day)).unref()
     sessions.set(key,s)
   }
   // Only the hash of the cookie is stored, so the database alone cannot be used to log in.
@@ -180,6 +191,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   }
   run('DELETE FROM logins WHERE until<=?',Date.now())
   for(const {key,account:id,alert,...row} of all('SELECT * FROM logins'))keep(key,{id,...row,saved:row.seen,...(alert&&{alert:JSON.parse(alert)})})
+  run('DELETE FROM push_devices WHERE device NOT IN (SELECT device FROM logins)')
   function devices(s){
     const list=[]
     for(const item of sessions.values()){
@@ -190,12 +202,14 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     return {devices:list.sort((a,b)=>Number(b.current)-Number(a.current)||b.created-a.created),alert:s.alert}
   }
   const calls=new Map()
-  function finishCall(c){
+  function finishCall(c,by){
     if(!c||calls.get(c.from)!==c)return
     clearTimeout(c.timer)
     calls.delete(c.from)
     calls.delete(c.to)
     closeVoice(c.id)
+    // Replaces the ringing notice on phones: missed, or dealt with on another device
+    if(!c.accepted)push.send(c.to,{kind:by?'handled':'missed',name:profile(c.from).nick},{ttl:by?60:43200,topic:c.id},by)
   }
   const blocked=pair=>!!get('SELECT 1 FROM blocks WHERE pair=?',pair)
   function callState(id){
@@ -206,7 +220,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const pair=[id,other.id].sort().join(':')
     if(blocked(pair)){finishCall(c);return null}
     other.nick=get('SELECT alias FROM contact_settings WHERE pair=? AND owner=?',pair,id)?.alias||other.nick
-    return {id:c.id,incoming,accepted:c.accepted,other}
+    return {id:c.id,incoming,accepted:c.accepted,ring:c.ring,other}
   }
   const presence=id=>get('SELECT mode,signature FROM availability WHERE account=?',id)||{mode:'online',signature:''}
   function callAction(id,data,device){
@@ -216,22 +230,24 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       const pair=[id,to].sort().join(':')
       check(!blocked(pair)&&get('SELECT accepted FROM links WHERE pair=?',pair)?.accepted,'仅能呼叫好友',403)
       const {mode}=presence(to)
-      check(online(to)&&mode!=='invisible','好友当前不在线',409)
+      check((online(to)||push.reaches(to))&&mode!=='invisible','好友当前不在线',409)
       check(mode!=='busy','好友正在忙，暂不接听语音',409)
       check(!c&&!calls.has(to),'正在通话中',409)
-      const next={id:token(),from:id,to,caller:device,accepted:false,joined:new Set()}
-      next.timer=setTimeout(()=>finishCall(next),30000)
+      const next={id:token(),from:id,to,caller:device,accepted:false,joined:new Set(),ring:push.reaches(to)?45000:30000}
+      next.timer=setTimeout(()=>finishCall(next),next.ring)
       calls.set(id,next)
       calls.set(to,next)
+      push.send(to,{kind:'call',name:profile(id).nick},{ttl:45,topic:next.id})
     }else{
       check(c&&c.id===data.call,'通话已结束',409)
       if(data.action==='answer'){
         check(c.to===id&&!c.accepted,'无法接听',403)
         c.accepted=true
         c.answerer=device
+        push.send(id,{kind:'handled',name:profile(c.from).nick},{ttl:60,topic:c.id},device)
         clearTimeout(c.timer)
         c.timer=setTimeout(()=>finishCall(c),20000)
-      }else if(data.action==='end')finishCall(c)
+      }else if(data.action==='end')finishCall(c,c.to===id?device:undefined)
       else check(false)
     }
     return {call:callState(id)}
@@ -370,7 +386,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const cookie=req.headers.cookie?.split(/; */).find(v=>v.startsWith(prefix))
     const key=hash(cookie?.slice(prefix.length)||'')
     const value=sessions.get(key)
-    return value?.until>Date.now()?{key,id:value.id,device:value.device}:{key,id:null}
+    return value?.until>Date.now()?{key,id:value.id,device:value.device,value:cookie.slice(prefix.length)}:{key,id:null}
   }
   const grantNames=new Map([['announcement','管理公告'],['channel','新建频道'],['audit','查看操作日志']])
   const capacity=channel=>get('SELECT capacity FROM channel_limits WHERE channel=?',channel)?.capacity??6
@@ -897,7 +913,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   }
   async function api(req,res,data){
     const {op}=data
-    const {key,id}=session(req)
+    const {key,id,value:cookieValue}=session(req)
     const setCookie=(value,age)=>res.setHeader('Set-Cookie',cookieName(req)+'='+value+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+age+(secure?'; Secure':''))
     if(op==='logout'){
       revoke(key)
@@ -940,6 +956,32 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const active=sessions.get(key)
     active.seen=Date.now()
     if(active.seen-active.saved>60000)remember(key,active)
+    const extend=()=>{
+      clearTimeout(active.timer)
+      active.until=Date.now()+term(active)
+      keep(key,active)
+      remember(key,active)
+      setCookie(cookieValue,term(active)/1000)
+    }
+    if(op==='push'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      const {action}=data
+      if(action==='on'){
+        const subscription=readSubscription(data.subscription)
+        check(subscription,'此浏览器的推送服务不受支持')
+        push.save(active.device,id,subscription,data.quiet===true,'https://'+req.headers.host)
+        extend()
+      }else if(action==='off'){
+        push.remove(active.device)
+        if(active.until>Date.now()+day)extend()
+      }else if(action==='test'){
+        check(!(pushTests.get(id)>Date.now()-5000),'请稍等几秒再试',429)
+        pushTests.set(id,Date.now())
+        return {sent:await push.test(active.device)}
+      }else check(action==='key')
+      return {key:push.publicKey,on:push.enabled(active.device)}
+    }
+    if(active.until<Date.now()+29*day&&push.enabled(active.device))extend()
     if(op==='security'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
       const {action}=data
@@ -966,7 +1008,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         sessions.delete(key)
         const value=token()
         issue(value,active)
-        setCookie(value,86400)
+        setCookie(value,term(active)/1000)
       }else check(['list','revoke','others'].includes(action))
       if(action==='revoke'||action==='others'||action==='password'){
         let removed=false

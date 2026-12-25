@@ -176,8 +176,12 @@ function showSettings(){
       ${toggle('dm','好友私信提醒')}${toggle('channel','频道消息提醒')}
       ${toggle('tone','消息提示音')}${toggle('ring','好友来电铃声')}
       <div ${canNotify?'':'hidden'}>${toggle('system','后台时显示系统通知')}</div>
+      ${canPush&&accountState.me?`<label>关闭 Echo 后也接收来电<input type="checkbox" id="pushCalls" ${pushAccount===accountState.me.id?'checked':''}></label>
+      <small>立即生效。会保持登录 30 天，仅在自己的设备上开启。</small>`:''}
+      ${isIos&&!isInstalled()?'<p class="muted">iPhone 需先把 Echo 添加到主屏幕，再从主屏幕打开，才能接收来电推送。</p>':''}
       <label>提示音量<input name="volume" type="range" value="${prefs.volume}" min="0" max="100"><output id="prefVolume"></output></label>
       <button type="button" id="tryTone">试听提示音</button>
+      <button type="button" id="testPush" ${canPush&&accountState.me&&pushAccount===accountState.me.id?'':'hidden'}>测试来电推送</button>
     </div>
     <div class="prefPane" hidden>
       <label>前台按住发言<select name="pttKey">${codeOptions(prefs.pttKey)}</select></label>
@@ -203,6 +207,11 @@ function showSettings(){
     playTone(Number(f.volume.value),[520,660])
   }
   f.system.onchange=()=>askNotify(f.system,status)
+  const pushBox=$('#pushCalls')
+  if(pushBox){
+    pushBox.onchange=()=>togglePush(pushBox,status)
+    $('#testPush').onclick=event=>testPush(event.target,status)
+  }
   $('#goAudio').onclick=()=>audioSettings()
   const bindings=[...form.querySelectorAll('.binding')]
   $('#resetPrefs').onclick=()=>{
@@ -228,7 +237,9 @@ function showSettings(){
     form.dataset.busy='1'
     try{
       if(native&&keys!==native.keys)await native.save(keys)
+      const quietChanged=prefs.quiet!==next.quiet
       prefs=next
+      if(quietChanged){pushSynced='';syncPush()}
       saveTheme(appearance)
       document.body.classList.toggle('reduce',prefs.reduce)
       if(prefs.quiet)$('#alertToast').hidden=true

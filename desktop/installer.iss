@@ -46,6 +46,7 @@ Source: "bridge.js"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "..\server.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\directory.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\login-guard.mjs"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\push.mjs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\index.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\css\style.css"; DestDir: "{app}\css"; Flags: ignoreversion
 Source: "..\sw.js"; DestDir: "{app}"; Flags: ignoreversion

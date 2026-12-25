@@ -2,7 +2,7 @@
 // Network first: online visits always get the current files; the cache is only a fallback.
 // Calls, chat and uploads are POST requests and never pass through here.
 const CACHE_PREFIX='echo-shell-'
-const CACHE=CACHE_PREFIX+'v39'
+const CACHE=CACHE_PREFIX+'v40'
 const SHELL=['/','/css/style.css',...['account','security','channels','community','dashboard','discovery','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','web','main'].map(name=>'/js/'+name+'.js'),
   '/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png']
 
@@ -36,6 +36,31 @@ self.addEventListener('fetch',event=>{
       if(cached)return cached
       throw error
     }
+  })())
+})
+
+// Calls that arrive while Echo is closed. Every push must show something, or browsers withdraw the permission;
+// only a page that is on screen already shows the call itself.
+self.addEventListener('push',event=>{
+  let data={}
+  try{data=event.data.json()}catch{}
+  const name=String(data.name||'好友')
+  const [title,body]={
+    call:[name+' 来电','邀请你语音通话，点按打开 Echo 接听'],
+    missed:['未接来电',name+' 呼叫过你'],
+    handled:['来电已处理','已在其他设备上接听或拒绝'],
+    test:['Echo','测试成功，此设备能收到来电通知']
+  }[data.kind]||['Echo','有新动态']
+  event.waitUntil((async()=>{
+    const pages=await self.clients.matchAll({type:'window',includeUncontrolled:true})
+    const apple=/iPhone|iPad|Macintosh.*Safari/.test(navigator.userAgent)&&!/Chrom/.test(navigator.userAgent)
+    if(data.kind!=='test'&&!apple&&pages.some(page=>page.visibilityState==='visible')){
+      for(const shown of await self.registration.getNotifications({tag:'call'}))shown.close()
+      return
+    }
+    const call=data.kind==='call',silent=data.kind==='handled'
+    await self.registration.showNotification(title,{body,tag:'call',renotify:!silent,silent,requireInteraction:call,
+      icon:'/icons/icon-192.png',...(call&&{vibrate:[500,300,500,300,500,300,500]})})
   })())
 })
 

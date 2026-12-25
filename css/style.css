@@ -321,7 +321,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 #preferences input:checked{background:var(--accent)}
 #preferences input:checked::after{transform:translateX(16px)}
 #preferences input[type=range]{width:46%;padding:0;accent-color:var(--accent)}
-#goAudio,#tryTone{color:var(--accent-ink);background:var(--surface-2);border:1px solid var(--line);font-weight:500}
+#goAudio,#tryTone,#testPush{color:var(--accent-ink);background:var(--surface-2);border:1px solid var(--line);font-weight:500}
 #prefStatus{color:var(--sub);margin-bottom:12px;font-size:13px}
 
 /* Member menu */

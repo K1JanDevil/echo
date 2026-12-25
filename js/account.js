@@ -29,6 +29,7 @@ async function accountAction(data){
   accountState=next
   selected=next.selected||activeSpace()?.id||''
   if(next.me)refreshFriends(true)
+  syncPush()
 }
 function authCountdown(form,error,login){
   const until=Date.now()+error.retryAfter*1000

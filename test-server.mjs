@@ -1,5 +1,5 @@
 import {createServer} from './server.mjs'
-import {randomBytes,createHmac} from 'node:crypto'
+import {createDecipheriv,createECDH,createHmac,createPublicKey,hkdfSync,randomBytes,verify} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
@@ -988,4 +988,122 @@ test('open pages are told about changes at once and refused ones stop waiting',a
   assert.equal(page.answer,null,'a refused space does not answer in a loop')
   await act({op:'logout'},guest)
   assert.equal((await page.request).status,401)
+})
+
+test('calls reach a closed phone through encrypted push',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'echo-push-')),file=join(dir,'echo.sqlite')
+  const phones=new Map(),got=[]
+  let server,port=0,status=201
+  const phone=name=>{
+    const keys=createECDH('prime256v1'),auth=randomBytes(16)
+    keys.generateKeys()
+    const endpoint='https://fcm.googleapis.com/fcm/send/'+name
+    phones.set(endpoint,{name,keys,auth})
+    return {endpoint,keys:{p256dh:keys.getPublicKey('base64url'),auth:auth.toString('base64url')}}
+  }
+  const read=(body,{keys,auth})=>{
+    const hkdf=(salt,key,info,size)=>Buffer.from(hkdfSync('sha256',key,salt,info,size))
+    const salt=body.subarray(0,16),sender=body.subarray(21,86),data=body.subarray(86)
+    const key=hkdf(auth,keys.computeSecret(sender),Buffer.concat([Buffer.from('WebPush: info\0'),keys.getPublicKey(),sender]),32)
+    const open=createDecipheriv('aes-128-gcm',hkdf(salt,key,'Content-Encoding: aes128gcm\0',16),hkdf(salt,key,'Content-Encoding: nonce\0',12))
+    open.setAuthTag(data.subarray(-16))
+    const text=Buffer.concat([open.update(data.subarray(0,-16)),open.final()]).toString()
+    assert.equal(text.at(-1),'\x02')
+    return JSON.parse(text.slice(0,-1))
+  }
+  const push=async(url,{headers,body})=>{
+    const target=phones.get(url),[,token,key]=headers.Authorization.match(/^vapid t=(.+), k=(.+)$/)
+    const [head,claims,signature]=token.split('.'),point=Buffer.from(key,'base64url')
+    const jwk={kty:'EC',crv:'P-256',x:point.subarray(1,33).toString('base64url'),y:point.subarray(33).toString('base64url')}
+    assert.ok(verify('sha256',Buffer.from(head+'.'+claims),{key:createPublicKey({key:jwk,format:'jwk'}),dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')))
+    assert.equal(JSON.parse(Buffer.from(claims,'base64url')).aud,'https://fcm.googleapis.com')
+    got.push({to:target.name,ttl:headers.TTL,topic:headers.Topic,...read(body,target)})
+    return new Response(null,{status})
+  }
+  const start=async()=>{
+    server=createServer([],{database:file,push})
+    await new Promise(done=>server.listen(port,'127.0.0.1',done))
+    port=server.address().port
+  }
+  const stop=()=>{server.closeAllConnections();return new Promise(done=>server.close(done))}
+  t.after(async()=>{if(server.listening)await stop();unlinkSync(file);rmdirSync(dir)})
+  const call=async(data,cookie='')=>{
+    const res=await fetch('http://127.0.0.1:'+port+'/account',{method:'POST',headers:{'content-type':'application/json',connection:'close',cookie},body:JSON.stringify(data)})
+    const set=res.headers.get('set-cookie')
+    return {status:res.status,body:res.ok?await res.json():await res.text(),cookie:set?.split(';')[0],age:Number(set?.match(/Max-Age=(\d+)/)?.[1])}
+  }
+  const settle=()=>new Promise(done=>setTimeout(done,80))
+  const take=async()=>{await settle();return got.splice(0).map(({to,kind,name})=>[to,kind,name].filter(Boolean).join(' ')).sort()}
+  await start()
+  const a=await call({op:'register',login:'caller',pass:'password-1',nick:'小明'}),b=await call({op:'register',login:'callee',pass:'password-1',nick:'B'})
+  const [from,to]=[a.body.me.id,b.body.me.id],second=(await call({op:'login',login:'callee',pass:'password-1'})).cookie
+  const asA=(op,data)=>call({op,viewer:from,...data},a.cookie),asB=(op,data,cookie=b.cookie)=>call({op,viewer:to,...data},cookie)
+  await asA('friends',{action:'request',handle:'callee'})
+  await asB('friends',{action:'approve',target:from})
+  const dial=async()=>{const r=await asA('call',{action:'dial',target:to});assert.equal(r.status,200,r.body);return r.body.call}
+  let ringing=await dial()
+  assert.equal(ringing.ring,30000)
+  await asA('call',{action:'end',call:ringing.id})
+  assert.deepEqual(await take(),[],'nothing is sent before push is switched on')
+
+  const good=phone('phone')
+  for(const endpoint of ['https://127.0.0.1/x','http://fcm.googleapis.com/x','https://fcm.googleapis.com.example.org/x','https://fcm.googleapis.com:8443/x'])
+    assert.equal((await asB('push',{action:'on',subscription:{...good,endpoint}})).status,400,endpoint)
+  assert.equal((await asB('push',{action:'on',subscription:{...good,keys:{...good.keys,p256dh:Buffer.alloc(65,4).toString('base64url')}}})).status,400)
+  const on=await asB('push',{action:'on',subscription:good})
+  assert.deepEqual([on.status,on.age,on.cookie],[200,2592000,b.cookie],'the login lasts 30 days')
+  await asB('push',{action:'on',subscription:phone('tablet')},second)
+  assert.equal((await asB('state')).status,200,'a long login is not ended by timer overflow')
+
+  ringing=await dial()
+  assert.equal(ringing.ring,45000)
+  await settle()
+  assert.ok(got.every(m=>m.ttl==='45'&&m.topic===ringing.id))
+  assert.deepEqual(await take(),['phone call 小明','tablet call 小明'])
+  await asA('call',{action:'end',call:ringing.id})
+  assert.deepEqual(await take(),['phone missed 小明','tablet missed 小明'])
+  ringing=await dial();await take()
+  await asB('call',{action:'end',call:ringing.id})
+  assert.deepEqual(await take(),['tablet handled 小明'],'declining clears the other devices only')
+  ringing=await dial();await take()
+  await asB('call',{action:'answer',call:ringing.id})
+  assert.deepEqual(await take(),['tablet handled 小明'])
+  await asA('call',{action:'end',call:ringing.id})
+  assert.deepEqual(await take(),[],'an answered call is not reported as missed')
+  await asB('push',{action:'on',subscription:good,quiet:true})
+  ringing=await dial()
+  assert.deepEqual(await take(),['tablet call 小明'],'do not disturb is respected')
+  await asA('call',{action:'end',call:ringing.id});await take()
+  await asB('push',{action:'on',subscription:good})
+
+  // Offline for hours: still reachable, with the same key, and use extends the login
+  await stop()
+  const db=new DatabaseSync(file)
+  db.prepare('UPDATE logins SET seen=? WHERE account=?').run(Date.now()-7200000,to)
+  db.prepare('UPDATE logins SET until=? WHERE account=?').run(Date.now()+5*86400000,to)
+  db.close()
+  await start()
+  assert.equal((await asA('friends',{})).body.contacts[0].online,false)
+  ringing=await dial()
+  assert.deepEqual(await take(),['phone call 小明','tablet call 小明'])
+  await asA('call',{action:'end',call:ringing.id});await take()
+  assert.equal((await asB('push',{action:'key'})).body.key,on.body.key)
+  assert.equal((await asB('push',{action:'on',subscription:good})).age,2592000)
+  const late=await asB('state',{},second)
+  assert.deepEqual([late.age,late.cookie],[2592000,second],'ordinary use extends a push login')
+  await asB('friends',{action:'presence',mode:'invisible',signature:''})
+  assert.equal((await asA('call',{action:'dial',target:to})).status,409,'invisible stays unreachable')
+  await asB('friends',{action:'presence',mode:'online',signature:''})
+
+  assert.deepEqual((await asB('push',{action:'test'})).body,{sent:true})
+  assert.equal((await asB('push',{action:'test'})).status,429)
+  assert.deepEqual(await take(),['phone test'])
+  await call({op:'logout'},second)
+  assert.equal((await asB('push',{action:'off'})).age,86400,'switching off returns to a one day login')
+  await asB('push',{action:'on',subscription:good})
+  status=410
+  ringing=await dial();await settle()
+  await asA('call',{action:'end',call:ringing.id})
+  assert.deepEqual(await take(),['phone call 小明'],'logged out and expired addresses get nothing more')
+  assert.equal((await asB('push',{action:'key'})).body.on,false)
 })
