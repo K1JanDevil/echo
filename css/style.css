@@ -394,6 +394,30 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .deskMain>.hero .line{margin-top:18px}
 .deskMain .categoryRows:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .deskMain .channelItem{padding:8px;border-radius:16px;background:var(--surface-2)}
+.discoveryLink{justify-content:flex-start;gap:10px;font-weight:600;color:var(--accent-ink);margin:6px 0}
+body.home main.discovery{margin-top:0}
+.discoveryPage{width:100%;min-width:0;padding:clamp(16px,4vw,34px)}
+.discoveryHeading{flex-wrap:wrap;margin-bottom:22px}
+.discoveryHeading h1{font-size:clamp(22px,4vw,32px);margin:0}
+.discoveryHeading button,.discoveryPages button{background:var(--surface-2);border:1px solid var(--line)}
+#discoveryFilters{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,180px) auto;align-items:end;gap:12px}
+#discoveryFilters label,#editor label:has(textarea){display:grid;gap:6px;font-size:13px;color:var(--sub)}
+.discovery #notice{min-height:1em;margin:14px 0 8px;color:var(--sub)}
+.discoveryGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.discoveryCard{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding:16px;gap:13px;background:var(--surface-2);border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere}
+.discoveryInitial{display:grid;place-items:center;width:42px;height:42px;flex:none;border-radius:10px;background:var(--hover);color:var(--accent-ink);font-weight:700}
+.discoveryCard h2{margin:0 0 3px;font-size:17px}
+.discoveryCard small{color:var(--sub)}
+.discoveryCard p{margin:0;line-height:1.6;white-space:pre-line}
+.discoveryCard button{align-self:flex-end;margin-top:auto}
+.discoveryPages{justify-content:flex-end;margin-top:16px}
+#editor textarea{width:100%;resize:vertical;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink)}
+#editor .listingPublish{display:flex;align-items:center;gap:8px}
+.listingPublish input{width:auto;margin:0}
+@media(max-width:540px){
+  #discoveryFilters{grid-template-columns:minmax(0,1fr) auto}
+  #discoveryFilters label:first-child{grid-column:1/-1}
+}
 .channelGroup .room{color:var(--ink);font-weight:600;padding-block:11px}
 .openDm{color:var(--accent-ink);font-weight:600;flex:none}
 .dial{color:var(--green);font-weight:600}

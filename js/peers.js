@@ -27,7 +27,12 @@ function peer(s,user,caller){
     render()
   }
   pc.ontrack=({track,transceiver})=>{
-    if(track.kind==='video'){p.video=track;if(p.sharing)render();return}
+    if(track.kind==='video'){
+      p.video=track
+      p.videoReceiver=transceiver.receiver
+      if(p.sharing)render()
+      return
+    }
     if(transceiver!==pc.getTransceivers().find(t=>t.receiver.track.kind==='audio')){
       p.mediaTrack=track
       if(s.watching===user.id)s.updateShareAudio?.()
@@ -87,6 +92,7 @@ function screenSignal(s,p,signal){
   if(signal.screen){
     signal.withSound=!!s.screenAudio&&!!p.mediaSender
     signal.paused=!!s.screenPaused
+    signal.detail=!shareMotion(s)
   }
   send(s,{type:'signal',to:p.user.id,signal})
 }

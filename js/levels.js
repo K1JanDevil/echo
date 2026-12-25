@@ -89,6 +89,7 @@ function measureQuality(s,p,stats,now){
   const recent=previous&&now-previous.at<=4000?previous:null
   p.incomingScreen=sample.watching?screenStats(sample.inbound,recent?.watching?recent.inbound:null,'framesDecoded'):null
   p.outgoingScreen=sample.sending?screenStats(sample.outbound,recent?.sending?recent.outbound:null,'framesSent'):null
+  if(sample.watching)adaptSharePlayout(p,sample.inbound,recent?.watching?recent.inbound:null)
   for(const [media,entry] of [[p.incomingScreen,sample.inbound],[p.outgoingScreen,sample.outbound]]){
     if(media)media.codec=stats.get(entry?.codecId)?.mimeType?.split('/')[1]
   }

@@ -156,6 +156,48 @@ try{
   await run('leave(current)')
   assert.ok(await run('!wakeLock'))
   console.log('PASS: warns before closing during a call')
+  await run("act({op:'register',login:'lobby-owner',pass:'test-lobby-password',nick:'服主'})")
+  await run("act({op:'create',label:'星图工作室'})")
+  await run(`editor('listing');{
+    const form=$('#editor')
+    form.elements.topic.value='creative'
+    form.elements.description.value='周末一起画星图'
+    form.elements.published.checked=true
+    form.requestSubmit()
+  }`)
+  await wait(()=>run('activeSpace()?.listing?.published&&!dlg.open'),'published space')
+  await run("act({op:'logout'})")
+  await run("$('.entry button[onclick=\"discoveryLobby()\"]').click()")
+  await wait(()=>run("$('.discoveryCard')?.textContent.includes('星图工作室')"),'anonymous lobby listing')
+  assert.ok(await run("document.documentElement.scrollWidth<=innerWidth"))
+  await run(`{
+    const form=$('#discoveryFilters')
+    form.elements.topic.value='gaming'
+    form.elements.topic.dispatchEvent(new Event('change'))
+  }`)
+  await wait(()=>run("$('#notice').textContent.includes('没有找到')"),'category filters out unrelated spaces')
+  await run(`{
+    const form=$('#discoveryFilters')
+    form.elements.topic.value='creative'
+    form.elements.query.value='一起画'
+    form.requestSubmit()
+  }`)
+  await wait(()=>run("$('.discoveryCard button')?.textContent==='登录后加入'"),'discovery search')
+  await run("$('.discoveryCard button').click()")
+  assert.equal(await run("$('#dialogTitle').textContent"),'登录 Echo')
+  await run("dlg.close();editor('register')")
+  await run(`{
+    const form=$('#editor')
+    form.elements.login.value='lobby-guest'
+    form.elements.pass.value='test-lobby-password'
+    form.elements.nick.value='访客'
+    form.requestSubmit()
+  }`)
+  await wait(()=>run("$('.discoveryCard button')?.textContent==='加入域'"),'visitor returns to filtered lobby after signing in')
+  await run("$('.discoveryCard button').click()")
+  await wait(()=>run("main.classList.contains('dashboard')&&activeSpace()?.label==='星图工作室'"),'public join opens the server')
+  assert.equal(await run('activeSpace().role'),'member')
+  console.log('PASS: mobile discovery, recruitment, search and joining')
   assert.deepEqual(errors,[])
 }finally{
   socket?.close()

@@ -110,7 +110,8 @@ const getStats=`(async()=>{
     voiceFormat,
     rtt:pair?.currentRoundTripTime,capacity:pair?.availableOutgoingBitrate,tier:p.shareLevel||0,
     cap:p.videoSender?.getParameters().encodings?.[0]?.maxBitrate,
-    buffer:p.voiceReceiver?.jitterBufferTarget,voice,video,sent,videoRr}
+    buffer:p.voiceReceiver?.jitterBufferTarget,videoTarget:p.videoReceiver?.jitterBufferTarget,
+    voice,video,sent,videoRr,codec:stats.get((sent??video)?.codecId)?.mimeType}
 })()`
 
 function summarize(rows){
@@ -128,8 +129,11 @@ function summarize(rows){
     silentConcealedMs:Math.round(delta('voice','silentConcealedSamples')/48),
     bufferMs:peak('buffer'),endBufferMs:last.buffer??0,tier:peak('tier'),endTier:last.tier,
     voiceFormat:last.voiceFormat,
+    videoCodec:last.codec,
     videoFps:+(frames*1000/(last.at-first.at)).toFixed(1),
     freezes:delta('video','freezeCount'),freezeMs:Math.round(delta('video','totalFreezesDuration')*1000),
+    videoTargetMs:peak('videoTarget'),endVideoTargetMs:last.videoTarget??0,
+    videoBufferMs:Math.round(delta('video','jitterBufferDelay')*1000/Math.max(1,delta('video','jitterBufferEmittedCount'))),
     lastVideo:[last.video?.frameWidth,last.video?.frameHeight],
     minVideoHeight:Math.min(...rows.map(row=>row.video?.frameHeight||Infinity)),
     capacityKbps:Math.round((last.capacity||0)/1000)
@@ -176,6 +180,7 @@ export async function testWeakNetwork(a,b,wait){
 }
 
 async function testMedia(a,b,wait,relay){
+  const detail=process.argv.includes('--weak-detail')
   for(const run of [a,b])await run('mic()')
   for(const run of [a,b])await wait(async()=>{
     const state=await run(getStats)
@@ -200,13 +205,25 @@ async function testMedia(a,b,wait,relay){
       }
     },33)
     navigator.mediaDevices.getDisplayMedia=async()=>canvas.captureStream(30)
-    await toggleScreen({height:720,fps:30,mode:'motion'})
+    await toggleScreen({height:720,fps:30,mode:${JSON.stringify(detail?'detail':'motion')}})
   })()`)
   await wait(()=>b("!!$('.watch')"),'weak-network share announcement')
   await b("$('.watch').click()")
   await wait(()=>b("$('.viewer video')?.videoWidth>0"),'weak-network rendered frames')
   const clean=await collect(a,b,relay,'clean',8)
-  const weak=await collect(a,b,relay,'weak 180ms + 0–35ms / 6% / 750kbps',15,{latency:180,jitter:35,loss:6,kbps:750})
+  const weak=await collect(a,b,relay,'weak 180ms + 0–35ms / 6% / 750kbps',detail?30:15,{latency:180,jitter:35,loss:6,kbps:750})
+  if(detail){
+    const restored=await collect(a,b,relay,'restored',16)
+    assert.ok(weak.viewer.rttMs>220,'simulated latency reaches the viewer')
+    assert.ok(weak.viewer.lossPct>=2,'simulated loss reaches the viewer')
+    assert.equal(clean.viewer.videoTargetMs,0,'text uses browser-managed buffering on a clean link')
+    assert.equal(weak.viewer.videoTargetMs,520,'loss on a high-RTT link increases playback headroom')
+    assert.equal(restored.viewer.endVideoTargetMs,0,'the video buffer returns to browser management')
+    assert.ok(Number.isFinite(weak.viewer.minVideoHeight)&&weak.viewer.minVideoHeight>=360,'text stays at or above 360p')
+    assert.ok(weak.viewer.videoFps>=4&&weak.viewer.freezeMs<12500,'text continues playing through the lossy period')
+    console.log('PASS: text sharing keeps 360p and adapts playback buffering under loss')
+    return
+  }
   const severe=await collect(a,b,relay,'severe 275ms + 0–65ms / 12% / 420kbps',16,{latency:275,jitter:65,loss:12,kbps:420})
   const restored=await collect(a,b,relay,'restored',22)
   assert.ok(clean.viewer.videoFps>=12,'clean link renders a usable baseline')
@@ -225,6 +242,7 @@ async function testMedia(a,b,wait,relay){
     }
     assert.ok(viewer.videoFps>1,'video continues under load')
     assert.ok(viewer.minVideoHeight>=180,'a weak link never shrinks the picture below 180p')
+    assert.equal(viewer.videoTargetMs,0,'motion mode keeps browser-managed video buffering')
   }
   // The share now starts at full size, so the sudden drop from 2 Mbps costs about a second of queue
   assert.ok(weak.packets.queueLoss<200,'switching to the 750 kbps link avoids a large send burst')

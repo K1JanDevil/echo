@@ -6,6 +6,51 @@ import {test} from 'node:test'
 import {loginGuard} from './login-guard.mjs'
 import {DatabaseSync} from 'node:sqlite'
 
+test('space discovery publishes only opted-in spaces and joins by current listing',async t=>{
+  const server=createServer()
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const url='http://127.0.0.1:'+server.address().port+'/account'
+  const post=(data,cookie='')=>fetch(url,{method:'POST',headers:{cookie,'content-type':'application/json'},body:JSON.stringify(data)})
+  async function register(login){
+    const response=await post({op:'register',login,nick:login,pass:'test-discovery-password'})
+    assert.equal(response.status,200)
+    return {cookie:response.headers.get('set-cookie').split(';')[0],id:(await response.json()).me.id}
+  }
+  const owner=await register('discovery-owner'),guest=await register('discovery-guest')
+  const {selected:space,spaces}=await (await post({op:'create',label:'星图 Workshop'},owner.cookie)).json()
+  const invite=spaces[0].invite
+  const publish={op:'spaceListing',space,viewer:owner.id,topic:'creative',description:'周末一起画星图',published:true}
+  const find=async (filter={},cookie='')=>(await (await post({op:'discover',...filter},cookie)).json()).listings
+  const join={op:'joinListing',space,viewer:guest.id}
+  assert.deepEqual(await find(),[])
+  assert.equal((await post(join,guest.cookie)).status,404)
+  assert.equal((await post({...publish,topic:'toString'},owner.cookie)).status,400)
+  assert.equal((await post({...publish,published:false},owner.cookie)).status,200)
+  assert.deepEqual(await find(),[])
+  assert.equal((await post(publish,owner.cookie)).status,200)
+  assert.deepEqual(await find(),[{id:space,label:'星图 Workshop',topic:'creative',description:'周末一起画星图',memberCount:1,joined:false}])
+  assert.deepEqual(await find({topic:'gaming'}),[])
+  assert.deepEqual(await find({query:'other space'}),[])
+  assert.equal((await find({query:'WORKSHOP'}))[0].id,space)
+  assert.equal((await find({query:'一起画',topic:'creative'}))[0].id,space)
+  assert.equal((await post({op:'discover',offset:-1})).status,400)
+  assert.equal((await post(join)).status,401)
+  const joined=await (await post(join,guest.cookie)).json()
+  assert.equal(joined.selected,space)
+  assert.equal(joined.spaces[0].role,'member')
+  assert.equal(joined.spaces[0].invite,undefined)
+  assert.equal((await post(join,guest.cookie)).status,200)
+  assert.deepEqual((await find({},guest.cookie)).map(row=>[row.memberCount,row.joined]),[[2,true]])
+  assert.equal((await post({op:'role',space,target:guest.id,role:'admin'},owner.cookie)).status,200)
+  assert.equal((await post({...publish,viewer:guest.id,published:false},guest.cookie)).status,403)
+  const withdrawn=await (await post({...publish,published:false},owner.cookie)).json()
+  assert.deepEqual(withdrawn.spaces[0].listing,{topic:'creative',description:'周末一起画星图',published:false})
+  assert.deepEqual(await find(),[])
+  assert.equal((await post(join,guest.cookie)).status,404)
+  assert.equal((await post({op:'accept',invite},guest.cookie)).status,200)
+})
+
 test('device isolation, channel revocation and password rotation',async t=>{
   const server=createServer()
   await new Promise(done=>server.listen(0,'127.0.0.1',done))

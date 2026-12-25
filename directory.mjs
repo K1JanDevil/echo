@@ -7,6 +7,7 @@ import {loginGuard} from './login-guard.mjs'
 const derive=promisify(scrypt)
 const token=()=>randomBytes(18).toString('base64url')
 const hash=value=>createHash('sha256').update(value).digest('hex')
+const discoveryTopics={gaming:'游戏开黑',learning:'学习交流',technology:'技术讨论',social:'休闲闲聊',creative:'创作分享',other:'其他'}
 function deviceInfo(req){
   const ua=req.headers['user-agent']||''
   const system=/Android/.test(ua)?'Android':/iPhone|iPad/.test(ua)?'iOS':/Windows/.test(ua)?'Windows':
@@ -50,6 +51,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       id TEXT PRIMARY KEY,login TEXT UNIQUE,salt TEXT,secret BLOB,nick TEXT,color INTEGER);
     CREATE TABLE IF NOT EXISTS avatars(account TEXT PRIMARY KEY REFERENCES accounts,photo TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY,label TEXT,invite TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS space_listings(
+      space TEXT PRIMARY KEY REFERENCES spaces ON DELETE CASCADE,topic TEXT NOT NULL,
+      description TEXT NOT NULL,published INTEGER NOT NULL CHECK(published IN (0,1)));
     CREATE TABLE IF NOT EXISTS members(
       space TEXT REFERENCES spaces,account TEXT REFERENCES accounts,role TEXT,
       PRIMARY KEY(space,account));
@@ -474,10 +478,46 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     const spaces=all('SELECT s.id,s.label,m.role FROM spaces s JOIN members m ON s.id=m.space WHERE m.account=? ORDER BY m.rowid',id)
     for(const space of spaces){
       if(space.role!=='member')space.invite=get('SELECT invite FROM spaces WHERE id=?',space.id).invite
+      if(space.role==='owner'){
+        const listing=get('SELECT topic,description,published FROM space_listings WHERE space=?',space.id)
+        space.listing=listing?{...listing,published:!!listing.published}:null
+      }
       Object.assign(space,community(space.id,space.role,id))
       space.people=people(space.id)
     }
-    return {me:profile(id),spaces}
+    return {me:profile(id),spaces,discoveryTopics}
+  }
+  function discover(data,id){
+    const {topic='',query='',offset=0}=data
+    check(topic===''||typeof topic==='string'&&Object.hasOwn(discoveryTopics,topic),'请选择有效的主题分类')
+    check(typeof query==='string'&&query.length<=80,'搜索最多 80 个字符')
+    check(Number.isSafeInteger(offset)&&offset>=0,'无效的分页位置')
+    const term=query.trim().toLowerCase(),pageSize=18
+    const listings=all(`SELECT s.id,s.label,l.topic,l.description,
+      (SELECT count(*) FROM members WHERE space=s.id) AS memberCount,
+      EXISTS(SELECT 1 FROM members WHERE space=s.id AND account=?) AS joined
+      FROM space_listings l JOIN spaces s ON s.id=l.space
+      WHERE l.published=1 AND (?='' OR l.topic=?) AND
+        (?='' OR instr(echo_fold(s.label),?)>0 OR instr(echo_fold(l.description),?)>0)
+      ORDER BY echo_fold(s.label),s.id LIMIT ? OFFSET ?`,id,topic,topic,term,term,term,pageSize+1,offset)
+    return {topics:discoveryTopics,listings:listings.slice(0,pageSize).map(row=>({...row,joined:!!row.joined})),
+      hasMore:listings.length>pageSize,pageSize}
+  }
+  function joinSpace(id,{space,invite}){
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      if(invite){
+        space=get('SELECT id FROM spaces WHERE invite=?',invite)?.id
+        check(space,'邀请无效或已更新',404)
+      }else check(get('SELECT 1 FROM space_listings WHERE space=? AND published=1',space),'这个域已从大厅撤下',404)
+      if(run('INSERT OR IGNORE INTO members VALUES(?,?,?)',space,id,'member').changes){
+        run(`INSERT OR REPLACE INTO channel_reads SELECT c.id,?,max(t.id) FROM channels c
+          JOIN messages t ON t.channel=c.id WHERE c.space=? GROUP BY c.id`,id,space)
+        audit(space,id,'加入服务器')
+      }
+      db.exec('COMMIT')
+    }catch(e){db.exec('ROLLBACK');throw e}
+    return {...info(id),selected:space}
   }
   const people=space=>all('SELECT a.id,a.nick,a.color,a.login,m.role,v.photo FROM accounts a JOIN members m ON a.id=m.account LEFT JOIN avatars v ON a.id=v.account WHERE m.space=? ORDER BY m.rowid',space)
   const policy=key=>get('SELECT * FROM channel_access WHERE channel=?',key)
@@ -884,6 +924,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       setCookie(value,86400)
       return info(uid)
     }
+    if(op==='discover')return discover(data,id)
     if(op==='state'&&!id)return {me:null,spaces:[]}
     check(id,'请重新登录',401)
     const active=sessions.get(key)
@@ -991,14 +1032,18 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       }catch(e){db.exec('ROLLBACK');throw e}
       return {...info(id),selected:sid}
     }else if(op==='accept'){
-      const row=get('SELECT id FROM spaces WHERE invite=?',field(data.invite,24))
-      check(row,'邀请无效或已更新',404)
-      if(run('INSERT OR IGNORE INTO members VALUES(?,?,?)',row.id,id,'member').changes){
-        run(`INSERT OR REPLACE INTO channel_reads SELECT c.id,?,max(t.id) FROM channels c
-          JOIN messages t ON t.channel=c.id WHERE c.space=? GROUP BY c.id`,id,row.id)
-        audit(row.id,id,'加入服务器')
-      }
-      return {...info(id),selected:row.id}
+      return joinSpace(id,{invite:field(data.invite,24)})
+    }else if(op==='joinListing'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      return joinSpace(id,{space:field(space,24)})
+    }else if(op==='spaceListing'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      const sid=field(space,24),{topic,description,published}=data
+      check(role(sid,id)==='owner','仅服主可以管理大厅招募',403)
+      check(typeof topic==='string'&&Object.hasOwn(discoveryTopics,topic),'请选择有效的主题分类')
+      check(typeof description==='string'&&description.length<=160,'招募介绍最多 160 个字符')
+      check(typeof published==='boolean')
+      run('INSERT OR REPLACE INTO space_listings VALUES(?,?,?,?)',sid,topic,description.trim(),Number(published))
     }else if(op==='kick'||op==='depart'){
       const sid=field(space,24)
       const target=op==='depart'?id:field(data.target,24)

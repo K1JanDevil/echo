@@ -225,6 +225,27 @@ function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate
     p.shareBad=p.shareGood=p.shareCalm=0
   }
 }
+function setSharePlayout(p,target){
+  const receiver=p?.videoReceiver
+  if(!receiver||!('jitterBufferTarget' in receiver))return
+  if(target===null)p.sharePlayoutGood=0
+  try{
+    if(receiver.jitterBufferTarget!==target)receiver.jitterBufferTarget=target
+  }catch{/* Keep browser-managed buffering when the receiver cannot apply a hint. */}
+}
+function adaptSharePlayout(p,inbound,previous){
+  if(!p.shareDetail||p.sharePaused||!sameStats(inbound,previous))return
+  const interrupted=qualityDelta(inbound,previous,'nackCount')>0||
+    qualityDelta(inbound,previous,'packetsLost')>0||qualityDelta(inbound,previous,'totalFreezesDuration')>=.25
+  if(p.rtt>=250&&interrupted){
+    // Leave enough playout time for a retransmission on a high-RTT link.
+    p.sharePlayoutGood=0
+    setSharePlayout(p,520)
+  }else if(p.videoReceiver?.jitterBufferTarget>0){
+    p.sharePlayoutGood=(p.sharePlayoutGood||0)+1
+    if(p.sharePlayoutGood>=6)setSharePlayout(p,null)
+  }
+}
 function checkScreenCodec(s,p,{sending,watching,inbound,outbound,previous}){
   // Encoding is shared work, so one overloaded connection moves every viewer to the lighter codec
   p.codecStrain=sending&&!s.basicCodec&&outbound?.qualityLimitationReason==='cpu'?(p.codecStrain||0)+1:0
@@ -399,10 +420,12 @@ function stopSharing(s){
 }
 function endWatch(s){
   const id=s.watching
+  const p=s.peers.get(id)
   s.watching=null
+  setSharePlayout(p,null)
   if(dlg.classList.contains('viewer'))dlg.close()
   if(s.viewerCleanup)s.viewerCleanup()
-  if(id&&s.peers.has(id))screenSignal(s,s.peers.get(id),{watch:false})
+  if(p)screenSignal(s,p,{watch:false})
 }
 function peerName(s,user){
   return s.direct?s.title:user.name

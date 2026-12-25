@@ -62,6 +62,7 @@ function accountEntry(){
   target.querySelector('.entry')?.remove()
   target.insertAdjacentHTML('beforeend',`<div class="entry">
     <span>${link?'收到服务器邀请':me?esc(me.nick):'保存你的频道和好友小队'}</span>
+    <button type="button" onclick="discoveryLobby()">发现大厅</button>
     ${me?'<button type="button" onclick="dashboard()">我的服务器</button>':'<button type="button" onclick="editor(\'login\')">登录</button><button type="button" onclick="editor(\'register\')">注册</button>'}
   </div>`)
 }
@@ -69,6 +70,7 @@ async function home(){
   lobby()
   try{await accountAction({op:'state'})}catch{return}
   if(current||dlg.open)return
+  if(main.classList.contains('discovery'))return discoveryLobby()
   if(accountState.me&&inviteId(location.hash))accountEntry()
   else if(accountState.me){
     dashboard()

@@ -64,6 +64,7 @@ function dashboard(message=''){
     <div class="brand line">${icon('logo')}Echo</div>
     <div class="line sideTitle"><h3>我的服务器</h3><button class="push" onclick="editor('accept')">加入</button><button onclick="editor('create')">新建</button></div>
     <div class="spaceList">${spaces.map(v=>`<button class="spaceItem${v===space?' on':''}" ${v===space?'aria-current="true"':''} onclick="selected='${v.id}';dashboard()"><i>${esc([...v.label][0])}</i><span>${esc(v.label)}<small>${ranks[v.role]}</small></span></button>`).join('')}</div>
+    <button class="discoveryLink" onclick="discoveryLobby()">发现大厅</button>
     <button class="temporary" onclick="lobby()">${icon('sound')}临时房间</button>
     <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
     <div class="me line">${avatar(me.nick,me.color,me.photo)}<div>${esc(me.nick)}<br><small>@${esc(me.login)}</small></div>${button('gear','应用设置','showSettings()','push')}</div>
@@ -71,6 +72,7 @@ function dashboard(message=''){
   </div><div class="deskMain">
     ${space?`<div class="line deskHead"><h2>${esc(space.label)}</h2><button id="memberCount" onclick="editor('people')">成员 ${space.people.length}</button>
     <span class="push"></span>${space.invite?`<button onclick="editor('invite')">邀请</button><button onclick="editor('channel')">新建频道</button>`:''}
+    ${space.role==='owner'?`<button onclick="editor('listing')">${space.listing?.published?'编辑大厅招募':'大厅招募'}</button>`:''}
     <button onclick="act({op:'state'})">刷新</button></div>`:''}
     <div id="notice" role="status"></div>
     ${invite?'<button class="primary" onclick="editor(\'accept\')">查看服务器邀请</button>':''}
@@ -88,7 +90,8 @@ async function act(data){
     await accountAction(data)
     if(data.op==='accept')history.replaceState(null,'',location.pathname)
     dlg.close()
-    dashboard()
+    if(authForm&&main.classList.contains('discovery')&&!invitation())return discoveryLobby()
+    dashboard(data.op==='spaceListing'?(data.published?'已在发现大厅展示':'已保存为私有设置'):'')
     if(invitation()&&['login','register'].includes(data.op))editor('accept')
     if(data.op==='rotate')editor('invite')
     if(data.op==='role'||data.op==='kick')editor('people')
@@ -105,7 +108,7 @@ async function act(data){
 }
 function editor(op){
   const {me}=accountState,space=activeSpace()
-  const titles={login:'登录 Echo',register:'注册账号',create:'新建服务器',accept:'加入服务器',profile:'个人资料',channel:'新建语音频道',invite:'邀请朋友',people:'服务器成员'}
+  const titles={login:'登录 Echo',register:'注册账号',create:'新建服务器',accept:'加入服务器',profile:'个人资料',channel:'新建语音频道',invite:'邀请朋友',people:'服务器成员',listing:'大厅招募'}
   dlg.querySelector('h3').textContent=titles[op]
   const field=(key,title,value='',max=24,type='text')=>`<label>${title}<input name="${key}" type="${type}" maxlength="${max}" required value="${esc(value)}"></label>`
   let content=''
@@ -118,6 +121,14 @@ function editor(op){
     <small>仅保存居中裁剪后的缩略图，原图最大 5 MB。</small>
     <button type="button" id="clearPhoto">恢复首字头像</button>`
   if(op==='create')content=field('label','服务器名称','',32)
+  if(op==='listing'){
+    const listing=space.listing
+    content=`<label>主题分类<select name="topic">${Object.entries(accountState.discoveryTopics).map(([key,label])=>
+      `<option value="${key}" ${key===(listing?.topic||'other')?'selected':''}>${esc(label)}</option>`).join('')}</select></label>
+      <label>招募介绍<textarea name="description" maxlength="160" rows="4" placeholder="介绍这里聊什么、欢迎哪些成员">${esc(listing?.description||'')}</textarea></label>
+      <label class="listingPublish"><input type="checkbox" name="published" ${listing?.published?'checked':''}> 在发现大厅公开招募</label>
+      <small>公开后，访客可以看到域的名称、介绍和成员总数。已登录的用户可以加入，并阅读他们有权进入的频道历史。取消勾选可撤下招募。</small>`
+  }
   if(op==='channel')content=field('category','分类','常用频道',20)+field('label','频道名称','',32)
   if(op==='accept')content=field('invite','服务器邀请链接或邀请码',invitation(),512)+'<small>加入后，服务器成员可以看到你的账号和昵称。</small>'
   if(op==='invite')content=`<p>持有链接的账号可以加入服务器，进入有权限访问的频道后可查看该频道的全部历史消息和附件。</p>
@@ -131,7 +142,7 @@ function editor(op){
       ${p.id!==me.id&&p.role!=='owner'&&(space.role==='owner'||space.role==='admin'&&p.role==='member')?`<button type="button" onclick="manageMember('kick','${p.id}')">移出</button>`:''}</div>`).join('')
     if(space.role!=='owner')content+='<button type="button" onclick="manageMember(\'depart\')">退出服务器</button>'
   }
-  $('#panel').innerHTML=`<form id="editor">${content}<p id="editorError" role="alert"></p>${['invite','people'].includes(op)?'':'<button class="primary">'+(op==='profile'?'保存':titles[op])+'</button>'}</form>`
+  $('#panel').innerHTML=`<form id="editor">${content}<p id="editorError" role="alert"></p>${['invite','people'].includes(op)?'':'<button class="primary">'+(['profile','listing'].includes(op)?'保存':titles[op])+'</button>'}</form>`
   let photo
   const form=$('#editor')
   if(op==='invite')shareButton($('#share'),form.querySelector('button'))
@@ -162,6 +173,11 @@ function editor(op){
     form.stopCountdown?.()
     const data=Object.fromEntries(new FormData(e.target))
     if(op==='profile'){data.color=Number(data.color);data.photo=photo}
+    if(op==='listing'){
+      data.published=form.elements.published.checked
+      data.viewer=me.id
+      return act({...data,op:'spaceListing',space:space.id})
+    }
     if(op==='accept')data.invite=data.invite.trim().split('#space=').pop()
     act({...data,op,space:space?.id})
   }
