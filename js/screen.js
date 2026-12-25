@@ -51,11 +51,14 @@ function setCapture(s,{height,fps,mode}){
 async function applyScreenQuality(s,p){
   const sender=p.videoSender
   if(s!==current||!s.screen||!p.subscribed||sender?.track!==s.screen||p.pc.signalingState!=='stable')return
-  const {degradationPreference,...encoding}=screenEncoding(s,p.shareLevel)
+  const {degradationPreference:preference,...encoding}=screenEncoding(s,p.shareLevel)
+  const degradationPreference=p.shareWarm||p.shareShrunk?'maintain-resolution':preference
+  if(p.shareShrunk)encoding.scaleResolutionDownBy=p.shareShrunk
   if(p.shareContent?.track===s.screen)encoding.maxBitrate=Math.min(encoding.maxBitrate,p.shareContent.cap??Infinity)
   if(p.shareBurst?.track===s.screen)encoding.maxBitrate=Math.min(encoding.maxBitrate,p.shareBurst.cap)
   const signature=JSON.stringify([encoding,degradationPreference,!!s.basicCodec,!!p.basicCodec])
   if(p.appliedScreenQuality===signature)return
+  if(s.screenAudio&&p.mediaSender)await applyShareSoundRate(p)
   async function configure(extended){
     const params=sender.getParameters()
     if(!params.encodings?.length)return false
@@ -95,9 +98,53 @@ function queueScreenQuality(s,p){
     try{await applyScreenQuality(s,p)}finally{p.qualityQueued=false}
   })
 }
+// Motion mode leaves the picture size to the browser, which is slow in both directions: a share opens
+// tiny because a voice call has only proven a few hundred kbps, and after a link collapses it keeps a
+// large picture at one frame per second. Hold the size while the estimate climbs, and shrink at once
+// when the bitrate cannot carry the current size.
+function warmShare(s,p,now,duration){
+  p.shareShrunk=p.shareSmall=p.shareStarved=0
+  p.shareWarm=shareMotion(s)?{track:s.screen,from:now,until:now+duration}:null
+}
+function checkShareSize(s,p,{outgoing,source,capacity},now){
+  if(!shareMotion(s)||!source?.height){
+    p.shareWarm=null
+    p.shareShrunk=0
+    return
+  }
+  const load=source.width*source.height*s.captureFps
+  const warm=p.shareWarm
+  if(warm){
+    const proven=capacity>=Math.min(load*.045,screenEncoding(s).maxBitrate*.6)
+    if(warm.track===s.screen&&now<warm.until&&!(proven&&now-warm.from>=1200))return
+    p.shareWarm=null
+    return queueScreenQuality(s,p)
+  }
+  const side=Math.min(source.width,source.height)
+  const sent=Math.min(outgoing.frameWidth,outgoing.frameHeight)
+  const next=p.shareShrunk||outgoing.targetBitrate<200000?180:360
+  const starved=sent>next&&(p.shareShrunk?outgoing.framesPerSecond<s.captureFps*.4:
+    outgoing.targetBitrate<outgoing.frameWidth*outgoing.frameHeight*s.captureFps*.006)
+  p.shareStarved=starved?(p.shareStarved||0)+1:0
+  if(p.shareStarved>=4){
+    p.shareShrunk=side/next
+    p.shareStarved=p.shareSmall=0
+    setVoiceTight(s,p,true)
+    return queueScreenQuality(s,p)
+  }
+  const small=capacity>=load*.025&&!(p.shareLevel>2)&&outgoing.frameHeight<source.height*.9
+  p.shareSmall=small?(p.shareSmall||0)+1:0
+  if(p.shareSmall<6||now<(p.shareWarmAgain||0))return
+  // Content that really needs a smaller picture is tried less and less often
+  p.shareWarmWait=Math.min(60000,(p.shareWarmWait||4000)*2)
+  p.shareWarmAgain=now+p.shareWarmWait
+  warmShare(s,p,now,1500)
+  queueScreenQuality(s,p)
+}
 function detectScreenCongestion(s,p,stats,now){
   if(!s.screen||!p.subscribed||p.videoSender?.track!==s.screen){
-    p.shareFeedback=p.shareBurst=p.shareContent=null
+    p.shareFeedback=p.shareBurst=p.shareContent=p.shareWarm=null
+    p.shareShrunk=0
     return
   }
   let outgoing,pair
@@ -122,6 +169,7 @@ function detectScreenCongestion(s,p,stats,now){
   }
   const remote=stats.get(outgoing.remoteId)
   const {availableOutgoingBitrate:capacity}=pair||{}
+  checkShareSize(s,p,{outgoing,source,capacity},now)
   const rtt=remote?.roundTripTime??pair?.currentRoundTripTime
   const previous=p.shareFeedback
   p.shareFeedback={track:s.screen,id:outgoing.id,rtt,capacity,target:outgoing.targetBitrate}
@@ -154,8 +202,15 @@ function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate
     (estimated?tight&&(limited||bitrate+voiceReserve>=capacity*.85):limited)
   const recovered=!bad&&!(voiceLoss>=.03)&&
     (!estimated||capacity>=Math.min(nextCap*.8,cap*1.45)+voiceReserve)
-  p.shareBad=bad?(p.shareBad||0)+1:0
+  // A low estimate says nothing about the link while it is still climbing
+  p.shareBad=bad&&(!p.shareWarm||voiceLoss>=.055)?(p.shareBad||0)+1:0
   p.shareGood=recovered?(p.shareGood||0)+1:0
+  // The estimate barely grows while little is sent, and raising the limit makes the browser probe again.
+  // So a share on a link without loss tries a step up, waiting longer after each attempt.
+  // Loss is reported every few seconds; samples in between say nothing.
+  const lowest=level===shareLevels.length-1
+  if(bad&&!lowest||latencySpike||voiceLoss>=.02)p.shareCalm=0
+  else if(voiceLoss!==undefined)p.shareCalm=(p.shareCalm||0)+1
   if(p.shareBurst&&p.shareBurst.track===s.screen)return
   if((p.shareBad>=2||latencySpike&&limited)&&level<shareLevels.length-1){
     let next=level+1
@@ -164,9 +219,10 @@ function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate
     }
     p.shareLevel=next
     p.shareBad=p.shareGood=0
-  }else if(p.shareGood>=4&&level>0){
+  }else if((p.shareGood>=4||p.shareCalm>=(p.shareCalmWait||2))&&level>0){
     p.shareLevel=level-1
-    p.shareBad=p.shareGood=0
+    p.shareCalmWait=level===1?2:lowest?Math.min(16,(p.shareCalmWait||2)*2):p.shareCalmWait
+    p.shareBad=p.shareGood=p.shareCalm=0
   }
 }
 function checkScreenCodec(s,p,{sending,watching,inbound,outbound,previous}){
@@ -192,6 +248,8 @@ async function syncShareSender(s,p){
     if(p.mediaSender)await p.mediaSender.replaceTrack(track&&track===s.screen&&s.screenAudio||null)
     p.viewing=p.subscribed&&!!s.screen
     p.appliedScreenQuality=null
+    p.shareWarmWait=p.shareWarmAgain=0
+    if(track)warmShare(s,p,performance.now(),3000)
     if(track)await applyScreenQuality(s,p)
   }catch{
     p.viewing=p.subscribed=false
@@ -277,7 +335,7 @@ async function toggleScreen({height=1080,fps=30,mode='auto',audio=false}={},swit
   try{
     stream=await navigator.mediaDevices.getDisplayMedia({
       video:captureLimits(height,fps),
-      audio:audio?{suppressLocalAudioPlayback:false}:false
+      audio:audio?{suppressLocalAudioPlayback:false,echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2}}:false
     })
     const [track]=stream.getVideoTracks()
     if(s!==current||s.recovering||s.silenced||s.screen!==old||!track||track.readyState==='ended'){
@@ -290,6 +348,7 @@ async function toggleScreen({height=1080,fps=30,mode='auto',audio=false}={},swit
     if(!old)s.hidePreview=s.screenPaused=false
     const media=s.screenAudio=audio?stream.getAudioTracks().find(t=>t.readyState==='live')||null:null
     for(const t of stream.getTracks())if(t!==track&&t!==media)t.stop()
+    if(media&&'contentHint' in media)media.contentHint='music'
     if(media)media.onended=()=>{if(s.screenAudio===media)stopScreenAudio(s)}
     track.onended=()=>{if(s.screen===track)stopSharing(s)}
     if(old&&old!==track)old.stop()

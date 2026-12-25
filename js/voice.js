@@ -16,17 +16,51 @@ function preferResilientVoice(transceiver){
     transceiver.setCodecPreferences([red,opus,...codecs.filter(codec=>codec!==red&&codec!==opus)])
   }catch{/* Keep the browser's default codec list on unsupported implementations. */}
 }
+// Browsers mix received audio down to mono unless asked. The first audio section is the microphone,
+// the second carries shared sound, where both channels matter.
+function stereoShareSound(sdp){
+  let audio=0
+  return sdp.split(/(?=^m=)/m).map(section=>{
+    if(!section.startsWith('m=audio')||++audio!==2)return section
+    const id=section.match(/^a=rtpmap:(\d+) opus\//mi)?.[1]
+    return section.replace(new RegExp('^(a=fmtp:'+id+' )(?!.*stereo=)(.*)$','m'),'$1$2;stereo=1;sprop-stereo=1')
+  }).join('')
+}
+async function applyShareSoundRate(p){
+  try{
+    const params=p.mediaSender.getParameters(),rate=p.shareLevel>=2?64000:128000
+    if(!params.encodings?.length||params.encodings[0].maxBitrate===rate)return
+    params.encodings[0].maxBitrate=rate
+    await p.mediaSender.setParameters(params)
+  }catch{/* The browser keeps its default rate for shared sound. */}
+}
+// "Auto" speaks at a high rate and steps down while this link is struggling
+function voiceRate(s,p){
+  if(sound.bitrate!=='auto')return Number(sound.bitrate)
+  return p.voiceTight?32000:s.peers.size>3?48000:64000
+}
+function setVoiceTight(s,p,tight){
+  p.voiceTrend=0
+  if(!!p.voiceTight===tight)return
+  p.voiceTight=tight
+  queue(p,()=>applyVoiceRate(s,p))
+}
+function adaptVoiceRate(s,p,{loss,capacity}){
+  if(sound.bitrate!=='auto')return
+  const tight=loss>=.055||capacity<250000||s.screen&&p.subscribed&&(p.shareLevel>=2||!!p.shareShrunk)
+  p.voiceTrend=tight===!!p.voiceTight?0:(p.voiceTrend||0)+1
+  if(p.voiceTrend>=(tight?2:6))setVoiceTight(s,p,tight)
+}
 async function applyVoiceRate(s,p){
   if(current!==s||!p.sender||p.pc.signalingState!=='stable')return
-  const limit=sound.bitrate==='auto'?undefined:Number(sound.bitrate)
+  const limit=voiceRate(s,p)
   async function configure(preferVoice){
     const params=p.sender.getParameters()
     if(!params.encodings?.length)return
     let changed=false
     for(const encoding of params.encodings){
       if(encoding.maxBitrate!==limit){
-        if(limit===undefined)delete encoding.maxBitrate
-        else encoding.maxBitrate=limit
+        encoding.maxBitrate=limit
         changed=true
       }
       if(preferVoice&&'priority' in encoding&&encoding.priority!=='high'){

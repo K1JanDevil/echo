@@ -94,9 +94,10 @@ function measureQuality(s,p,stats,now){
   }
   checkScreenCodec(s,p,{...sample,previous:recent?.watching?recent.inbound:null})
   rememberQuality(s,p,sample,previous)
-  if(!sample.sending)return
   const report=sample.remoteVoice
   const voiceLoss=sameStats(report,previous?.remoteVoice)?report.fractionLost:undefined
+  if(sample.remoteVoice)adaptVoiceRate(s,p,{loss:voiceLoss,capacity:pair?.availableOutgoingBitrate})
+  if(!sample.sending)return
   adaptScreenQuality(s,p,{
     capacity:pair?.availableOutgoingBitrate,
     voiceLoss,

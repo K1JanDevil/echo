@@ -408,6 +408,8 @@ function queue(p,fn){
   })
 }
 async function describe(s,p){
-  await p.pc.setLocalDescription()
+  const description=await(p.pc.signalingState==='have-remote-offer'?p.pc.createAnswer():p.pc.createOffer())
+  try{await p.pc.setLocalDescription({type:description.type,sdp:stereoShareSound(description.sdp)})}
+  catch{await p.pc.setLocalDescription()}
   send(s,{type:'signal',to:p.user.id,signal:{description:p.pc.localDescription}})
 }

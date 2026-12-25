@@ -293,6 +293,24 @@ async function testCall(){
     return p.shareContent.cap===undefined
   })()`))
   assert.ok(await a(`(()=>{
+    const track={},peers=new Map(),s={screen:track,captureHeight:720,captureFps:30,captureMode:'motion',peers}
+    const p={pc:{signalingState:'have-local-offer'},voiceTight:true}
+    const source={width:1280,height:720},sent=(height,targetBitrate)=>({frameWidth:height*16/9,frameHeight:height,targetBitrate,framesPerSecond:30})
+    const check=(outgoing,capacity,now)=>checkShareSize(s,p,{outgoing,source,capacity},now)
+    warmShare(s,p,0,4000)
+    check(sent(720,90000),200000,500)
+    if(!p.shareWarm||p.shareShrunk)return false
+    check(sent(720,2000000),4000000,1500)
+    if(p.shareWarm)return false
+    for(let i=0;i<4;i++)check(sent(720,90000),500000,2000+250*i)
+    if(p.shareShrunk!==4)return false
+    for(let i=0;i<6;i++)check(sent(180,300000),1500000,4000+250*i)
+    if(p.shareShrunk||!p.shareWarm)return false
+    s.captureMode='detail'
+    warmShare(s,p,9000,4000)
+    return !p.shareWarm
+  })()`),'motion share size follows the link')
+  assert.ok(await a(`(()=>{
     const p={},s={captureHeight:1080,captureFps:30,captureMode:'detail',peers:new Map()}
     const congested={capacity:1400000,bitrate:1200000}
     adaptScreenQuality(s,p,congested)
@@ -335,6 +353,11 @@ async function testCall(){
   assert.ok(await b("$('.viewer video').srcObject.getAudioTracks()[0].enabled&&!$('.viewer video').muted"))
   const mediaEnergy="(async()=>{const p=[...current.peers.values()][0];const stats=await p.pc.getReceivers().find(r=>r.track===p.mediaTrack).getStats();return [...stats.values()].find(r=>r.type==='inbound-rtp')?.totalAudioEnergy})()"
   await wait(async()=>await b(mediaEnergy)>0.001,'screen audio')
+  for(const run of [a,b])assert.deepEqual(await run(`(()=>{
+    const {localDescription,remoteDescription}=[...current.peers.values()][0].pc
+    return [localDescription,remoteDescription].map(({sdp})=>sdp.split(/(?=^m=)/m).filter(m=>m.startsWith('m=audio')).map(m=>/;stereo=1/.test(m)))
+  })()`),[[false,true],[false,true]],'only shared sound is negotiated in stereo')
+  await wait(()=>a("[...current.peers.values()][0].mediaSender.getParameters().encodings[0].maxBitrate===128000"),'shared sound bitrate')
   assert.ok(await b("!$('.viewer video').muted&&$('.viewer video').srcObject.getAudioTracks().length===1"))
   const before=await b(energy)
   await wait(async()=>await b(energy)>before+0.001,'audio during screen sharing')
@@ -493,7 +516,14 @@ async function testCall(){
   await a("$('#audioForm').bitrate.value='auto';$('#audioForm').ptt.checked=true;$('#audioForm').noiseSuppression.checked=false;window.firstTrack=current.track;$('#audioForm').requestSubmit()")
   await wait(()=>a("!dlg.open"),'save audio settings')
   assert.equal(await a("sound.ptt && !sound.noiseSuppression && firstTrack.readyState==='ended' && !current.track.enabled"),true)
-  await wait(()=>a("[...current.peers.values()][0].sender.getParameters().encodings[0].maxBitrate===undefined"),'back to automatic bitrate')
+  await wait(()=>a("[...current.peers.values()][0].sender.getParameters().encodings[0].maxBitrate===64000"),'back to automatic bitrate')
+  assert.ok(await a(`(()=>{
+    const s={peers:new Map()},p={work:Promise.resolve(),pc:{}}
+    for(let i=0;i<2;i++)adaptVoiceRate(s,p,{loss:.1})
+    if(!p.voiceTight||voiceRate(s,p)!==32000)return false
+    for(let i=0;i<6;i++)adaptVoiceRate(s,p,{loss:0,capacity:900000})
+    return !p.voiceTight&&voiceRate(s,p)===64000
+  })()`),'automatic voice rate steps down on a lossy link and returns')
   console.log('PASS: voice-only bitrate and isolated mic test cleanup')
   if(await a('current.muted'))await a('mic()')
   await a("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyV',bubbles:true}))")
