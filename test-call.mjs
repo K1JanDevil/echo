@@ -308,7 +308,7 @@ async function testCall(){
   })()`),[48000,64000],'voice rate follows the room size')
   assert.ok(await a(`(()=>{
     const track={},peers=new Map(),s={screen:track,captureHeight:720,captureFps:30,captureMode:'motion',peers}
-    const p={pc:{signalingState:'have-local-offer'},voiceTight:true}
+    const p={pc:{signalingState:'have-local-offer'},voiceTight:2}
     const source={width:1280,height:720},sent=(height,targetBitrate)=>({frameWidth:height*16/9,frameHeight:height,targetBitrate,framesPerSecond:30})
     const check=(outgoing,capacity,now)=>checkShareSize(s,p,{outgoing,source,capacity},now)
     warmShare(s,p,0,4000)
@@ -325,7 +325,10 @@ async function testCall(){
     if(p.shareShrunk!==720/540)return false
     for(let i=0;i<8;i++)check(sent(540,60000),200000,12000+250*i)
     if(p.shareShrunk!==2)return false
-    for(let i=0;i<8;i++)check(sent(360,50000),100000,15000+250*i)
+    // The estimate gets three seconds to recover after shrinking before 360p counts as failing
+    for(let i=0;i<9;i++)check(sent(360,50000),100000,14000+250*i)
+    if(p.shareShrunk!==2)return false
+    for(let i=0;i<8;i++)check(sent(360,50000),100000,16800+250*i)
     if(p.shareShrunk!==4)return false
     s.captureFps=60
     p.shareShrunk=2
@@ -552,8 +555,42 @@ async function testCall(){
     for(const loss of [.1,undefined])adaptVoiceRate(s,p,{loss,capacity:900000})
     if(!p.voiceTight||voiceRate(s,p)!==32000)return false
     for(let i=0;i<6;i++)adaptVoiceRate(s,p,{loss:0,capacity:900000})
-    return !p.voiceTight&&voiceRate(s,p)===64000
+    if(p.voiceTight||voiceRate(s,p)!==64000)return false
+    // A low estimate is normal without a share, so it costs one step instead of two
+    for(let i=0;i<2;i++)adaptVoiceRate(s,p,{loss:0,capacity:180000})
+    if(voiceRate(s,p)!==48000)return false
+    for(let i=0;i<2;i++)adaptVoiceRate(s,p,{loss:0,capacity:120000})
+    if(voiceRate(s,p)!==32000)return false
+    s.screen={};p.subscribed=true
+    for(let i=0;i<8;i++)adaptVoiceRate(s,p,{loss:0,capacity:180000})
+    return voiceRate(s,p)===32000
   })()`),'automatic voice rate steps down on a lossy link and returns')
+  assert.ok(await a(`(()=>{
+    const video={jitterBufferTarget:null},sound={jitterBufferTarget:null}
+    const p={videoReceiver:video,mediaReceiver:sound,rtt:90}
+    let last={id:'v',timestamp:0,nackCount:0,packetsLost:0,totalFreezesDuration:0}
+    const sample=change=>{
+      const next={...last,timestamp:last.timestamp+1000}
+      for(const key in change)next[key]+=change[key]
+      adaptSharePlayout(p,next,last)
+      last=next
+    }
+    const both=target=>video.jitterBufferTarget===target&&sound.jitterBufferTarget===target
+    sample({nackCount:3})
+    sample({totalFreezesDuration:.4})
+    if(!both(null))return false
+    sample({nackCount:2,totalFreezesDuration:.4})
+    if(!both(230))return false
+    p.rtt=400
+    sample({nackCount:2})
+    if(!both(520))return false
+    p.rtt=90
+    for(let i=0;i<6;i++)sample({})
+    if(!both(null))return false
+    p.shareDetail=true
+    sample({nackCount:2,totalFreezesDuration:.4})
+    return both(null)
+  })()`),'shared picture and sound wait together for retransmissions')
   console.log('PASS: voice-only bitrate and isolated mic test cleanup')
   if(await a('current.muted'))await a('mic()')
   await a("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyV',bubbles:true}))")

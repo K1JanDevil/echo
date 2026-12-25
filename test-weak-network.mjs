@@ -242,11 +242,13 @@ async function testMedia(a,b,wait,relay){
     }
     assert.ok(viewer.videoFps>1,'video continues under load')
     assert.ok(viewer.minVideoHeight>=180,'a weak link never shrinks the picture below 180p')
-    assert.equal(viewer.videoTargetMs,0,'motion mode keeps browser-managed video buffering')
+    assert.equal(viewer.videoTargetMs,520,'loss on a high-RTT link gives motion time for retransmissions')
   }
   // The share now starts at full size, so the sudden drop from 2 Mbps costs about a second of queue
   assert.ok(weak.packets.queueLoss<200,'switching to the 750 kbps link avoids a large send burst')
   assert.ok(restored.sender.endTier<severe.sender.endTier,'screen quality leaves the weak network tier')
+  assert.equal(clean.viewer.videoTargetMs,0,'motion keeps browser-managed buffering on a clean link')
+  assert.equal(restored.viewer.endVideoTargetMs,0,'motion returns to browser-managed buffering')
   assert.equal(restored.viewer.endBufferMs,0,'restored voice returns to browser-managed buffering')
   assert.ok(restored.viewer.videoFps>=8,'video stays active as quality recovers')
   assert.ok(await b("current.watching&&$('.viewer video')?.videoWidth>0"),'viewer stays open through recovery')

@@ -131,14 +131,17 @@ function checkShareSize(s,p,{outgoing,source,capacity},now){
   // 180p is the last resort: text is lost there, so the link has to fail at 360p first
   const starved=size>360?target<pixelRate(size)*.006||!!p.shareShrunk&&sentFps<fps*.4:
     size>180&&(target<70000||target<150000&&sentFps<fps*.4)
-  p.shareStarved=starved?(p.shareStarved||0)+1:0
+  // Right after shrinking, the estimate is still recovering from the drop that caused it
+  const settling=p.shareShrunk&&now-p.shareShrunkAt<3000
+  p.shareStarved=starved&&!settling?(p.shareStarved||0)+1:0
   if(p.shareStarved>=(p.shareShrunk?8:4)){
     // A size that just failed is tried again later and later
     p.shareStepWait=Math.min(60000,(p.shareStepWait||2000)*2)
     p.shareStepAgain=now+p.shareStepWait
+    p.shareShrunkAt=now
     p.shareShrunk=side/(size>360?360:180)
     p.shareStarved=p.shareSmall=p.shareRoom=0
-    setVoiceTight(s,p,true)
+    setVoiceTight(s,p,2)
     return queueScreenQuality(s,p)
   }
   const larger=p.shareShrunk&&shareSizes.find(step=>step>size&&step<side)
@@ -242,24 +245,30 @@ function adaptScreenQuality(s,p,{capacity,voiceLoss,latencySpike,limited,bitrate
   }
 }
 function setSharePlayout(p,target){
-  const receiver=p?.videoReceiver
-  if(!receiver||!('jitterBufferTarget' in receiver))return
+  if(!p)return
   if(target===null)p.sharePlayoutGood=0
-  try{
-    if(receiver.jitterBufferTarget!==target)receiver.jitterBufferTarget=target
-  }catch{/* Keep browser-managed buffering when the receiver cannot apply a hint. */}
+  // Shared sound is a separate stream, so it waits as long as the picture to stay in step
+  for(const receiver of [p.videoReceiver,p.mediaReceiver]){
+    if(!receiver||!('jitterBufferTarget' in receiver))continue
+    try{
+      if(receiver.jitterBufferTarget!==target)receiver.jitterBufferTarget=target
+    }catch{/* Keep browser-managed buffering when the receiver cannot apply a hint. */}
+  }
 }
 function adaptSharePlayout(p,inbound,previous){
-  if(!p.shareDetail||p.sharePaused||!sameStats(inbound,previous))return
-  const interrupted=qualityDelta(inbound,previous,'nackCount')>0||
-    qualityDelta(inbound,previous,'packetsLost')>0||qualityDelta(inbound,previous,'totalFreezesDuration')>=.25
-  if(p.rtt>=250&&interrupted){
-    // Leave enough playout time for a retransmission on a high-RTT link.
+  if(p.sharePaused||!sameStats(inbound,previous))return
+  const froze=qualityDelta(inbound,previous,'totalFreezesDuration')>=.25
+  const missing=qualityDelta(inbound,previous,'nackCount')>0||qualityDelta(inbound,previous,'packetsLost')>0
+  const held=p.videoReceiver?.jitterBufferTarget||0
+  // Leave enough playout time for a retransmission. Below 250 ms the browser usually manages,
+  // so a motion share only gets a little more once missing packets have really frozen it.
+  const target=p.rtt>=250?(missing||froze)&&520:!p.shareDetail&&p.rtt!=null&&froze&&missing&&Math.min(360,Math.max(200,p.rtt+140))
+  if(target){
     p.sharePlayoutGood=0
-    setSharePlayout(p,520)
-  }else if(p.videoReceiver?.jitterBufferTarget>0){
+    if(target>held)setSharePlayout(p,target)
+  }else if(held){
     p.sharePlayoutGood=(p.sharePlayoutGood||0)+1
-    if(p.sharePlayoutGood>=6)setSharePlayout(p,null)
+    if(p.sharePlayoutGood>=(held<520?20:6))setSharePlayout(p,null)
   }
 }
 function checkScreenCodec(s,p,{sending,watching,inbound,outbound,previous}){

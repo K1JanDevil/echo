@@ -272,7 +272,7 @@ function receive(s,event){
       p.hasSound=!!event.signal.withSound
       p.sharePaused=screen&&!!event.signal.paused
       p.shareDetail=screen&&event.signal.detail===true
-      if(!p.shareDetail||p.sharePaused)setSharePlayout(p,null)
+      if(p.sharePaused)setSharePlayout(p,null)
       if(!screen)p.askedLightCodec=false
       if(screen&&s.watching===id)s.updateShareAudio?.()
       if(screen&&s.watching===id)s.updateShareQuality?.()

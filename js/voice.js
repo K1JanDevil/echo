@@ -34,24 +34,28 @@ async function applyShareSoundRate(p){
     await p.mediaSender.setParameters(params)
   }catch{/* The browser keeps its default rate for shared sound. */}
 }
-// "Auto" speaks at a high rate and steps down while this link is struggling
+// "Auto" speaks at a high rate and steps down while this link is struggling: 0 full, 1 careful, 2 tight
+const voiceSteps=[64000,48000,32000]
 function voiceRate(s,p){
   if(sound.bitrate!=='auto')return Number(sound.bitrate)
-  return p.voiceTight?32000:s.peers.size>3?48000:64000
+  return Math.min(voiceSteps[p.voiceTight||0],s.peers.size>3?48000:64000)
 }
-function setVoiceTight(s,p,tight){
+function setVoiceTight(s,p,level){
   p.voiceTrend=0
-  if(!!p.voiceTight===tight)return
-  p.voiceTight=tight
+  if((p.voiceTight||0)===level)return
+  p.voiceTight=level
   queue(p,()=>applyVoiceRate(s,p))
 }
 function adaptVoiceRate(s,p,{loss,capacity}){
   if(sound.bitrate!=='auto')return
+  const now=p.voiceTight||0,sharing=s.screen&&p.subscribed
   // Loss is reported every few seconds, so count reports and keep the last verdict in between
   if(loss!==undefined)p.voiceLossy=loss>=.055?(p.voiceLossy||0)+1:0
-  const tight=p.voiceLossy>=(p.voiceTight?1:2)||capacity<250000||s.screen&&p.subscribed&&(p.shareLevel>=2||!!p.shareShrunk)
-  p.voiceTrend=tight===!!p.voiceTight?0:(p.voiceTrend||0)+1
-  if(p.voiceTrend>=(tight?2:6))setVoiceTight(s,p,tight)
+  // Without a share little is sent and the estimate stays low, so only a very low one means trouble
+  const level=p.voiceLossy>=(now===2?1:2)||capacity<(sharing?250000:150000)||
+    sharing&&(p.shareLevel>=2||!!p.shareShrunk)?2:capacity<250000?1:0
+  p.voiceTrend=level===now?0:(p.voiceTrend||0)+1
+  if(p.voiceTrend>=(level>now?2:6))setVoiceTight(s,p,level)
 }
 function refreshVoiceRates(s){
   for(const p of s.peers.values())queue(p,()=>applyVoiceRate(s,p))

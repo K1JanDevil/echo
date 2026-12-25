@@ -35,6 +35,7 @@ function peer(s,user,caller){
     }
     if(transceiver!==pc.getTransceivers().find(t=>t.receiver.track.kind==='audio')){
       p.mediaTrack=track
+      p.mediaReceiver=transceiver.receiver
       if(s.watching===user.id)s.updateShareAudio?.()
       return
     }
