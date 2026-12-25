@@ -84,6 +84,9 @@ function renewRelay(s,iceServers){
   }
 }
 function screenSignal(s,p,signal){
-  if(signal.screen)signal.withSound=!!s.screenAudio&&!!p.mediaSender
+  if(signal.screen){
+    signal.withSound=!!s.screenAudio&&!!p.mediaSender
+    signal.paused=!!s.screenPaused
+  }
   send(s,{type:'signal',to:p.user.id,signal})
 }

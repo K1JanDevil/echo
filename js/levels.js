@@ -89,6 +89,10 @@ function measureQuality(s,p,stats,now){
   const recent=previous&&now-previous.at<=4000?previous:null
   p.incomingScreen=sample.watching?screenStats(sample.inbound,recent?.watching?recent.inbound:null,'framesDecoded'):null
   p.outgoingScreen=sample.sending?screenStats(sample.outbound,recent?.sending?recent.outbound:null,'framesSent'):null
+  for(const [media,entry] of [[p.incomingScreen,sample.inbound],[p.outgoingScreen,sample.outbound]]){
+    if(media)media.codec=stats.get(entry?.codecId)?.mimeType?.split('/')[1]
+  }
+  checkScreenCodec(s,p,{...sample,previous:recent?.watching?recent.inbound:null})
   rememberQuality(s,p,sample,previous)
   if(!sample.sending)return
   const report=sample.remoteVoice
@@ -168,6 +172,7 @@ function qualityVideo(label,stats){
   const detail=[`${stats.width} × ${stats.height}`]
   if(Number.isFinite(stats.fps))detail.push(Math.round(stats.fps)+' fps')
   if(stats.bitrate>0)detail.push(Math.round(stats.bitrate/1000)+' kbps')
+  if(stats.codec)detail.push(stats.codec)
   return label+' '+detail.join(' · ')
 }
 function qualityTotal(rows,key){
@@ -182,6 +187,8 @@ function reportedVideo(label,rows){
   if(lowest)parts.push('最低采样分辨率 '+lowest.width+' × '+lowest.height)
   const seconds=qualityTotal(rows,'seconds')
   if(seconds>0)parts.push('平均 '+(qualityTotal(rows,'frames')/seconds).toFixed(1)+' fps')
+  const codecs=[...new Set(rows.map(row=>row.codec).filter(Boolean))]
+  if(codecs.length)parts.push('编码 '+codecs.join('、'))
   const freezeSeconds=qualityTotal(rows,'freezeSeconds')
   const freezes=qualityTotal(rows,'freezes')
   if(freezeSeconds!=null)parts.push('冻结 '+freezeSeconds.toFixed(2)+' 秒'+(freezes==null?'':'（'+freezes+' 次）'))

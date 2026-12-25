@@ -185,7 +185,16 @@ dialog .line small{overflow-wrap:anywhere;min-width:0}
 dialog .line button{flex-shrink:0}
 #panel input{margin:10px 0}
 dialog.viewer{width:min(1000px,95vw);padding:14px}
-.viewer video{display:block;width:100%;max-height:72dvh;background:#07090d;border-radius:12px;aspect-ratio:16/9}
+.stage{position:relative;overflow:hidden;border-radius:12px;background:#07090d;touch-action:pan-y}
+.stage.zoomed{touch-action:none;cursor:grab}
+.stage.zoomed:active{cursor:grabbing}
+.viewer video{display:block;width:100%;max-height:72dvh;background:#07090d;aspect-ratio:16/9;transform-origin:0 0}
+.stage:fullscreen{border-radius:0}
+.stage:fullscreen video{height:100%;max-height:none;aspect-ratio:auto}
+.pausedShare{position:absolute;top:12px;left:12px;padding:5px 12px;border-radius:999px;background:#000b;color:#fff;font-size:13px;pointer-events:none}
+.zoomTools{display:inline-flex;gap:4px}
+.zoomTools #zoomReset{min-width:62px;justify-content:center;font-variant-numeric:tabular-nums}
+#applyShare{width:100%;margin-bottom:8px;background:var(--surface-2);border:1px solid var(--line)}
 .viewerTools,#shareOptions label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0}
 .viewerTools{margin:8px 0 0;flex-wrap:wrap}
 .viewerTools small{margin-right:auto;overflow-wrap:anywhere}

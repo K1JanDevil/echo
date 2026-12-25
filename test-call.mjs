@@ -167,7 +167,7 @@ async function testCall(){
   await wait(()=>a("$('.viewer video')?.videoWidth===320"),'solo expanded preview')
   await wait(()=>a("current.screen.contentHint==='detail'&&$('.viewerTools small').textContent.includes('320 × 180')"),'detail mode and actual dimensions')
   await a("$('#expand').click()")
-  await wait(()=>a("document.fullscreenElement===$('.viewer video')"),'full screen')
+  await wait(()=>a("document.fullscreenElement===$('.viewer .stage')"),'full screen')
   await a("document.exitFullscreen()")
   await a("dlg.close()")
   await wait(()=>a('!current.watching'),'close preview')
@@ -376,6 +376,58 @@ async function testCall(){
   await wait(async()=>await b(mediaEnergy)>restoredAudio+.001,'receive new source audio')
   await a("clearInterval(repaint)")
   console.log('PASS: independent volume, cancel and switch source twice without resubscribing')
+  const hasAv1=await a("RTCRtpSender.getCapabilities('video').codecs.some(c=>c.mimeType==='video/AV1')")
+  if(hasAv1){
+    await wait(()=>b("$('.viewer video')&&[...current.peers.values()][0].incomingScreen?.codec==='AV1'"),'AV1 share received')
+    await a("[...current.peers.values()][0].codecStrain=0;for(let i=0;i<4;i++)checkScreenCodec(current,[...current.peers.values()][0],{sending:true,outbound:{qualityLimitationReason:'cpu'}})")
+    await wait(()=>b("[...current.peers.values()][0].incomingScreen?.codec&&[...current.peers.values()][0].incomingScreen.codec!=='AV1'"),'overloaded sender leaves AV1')
+    await a("current.basicCodec=false;queueScreenQuality(current,[...current.peers.values()][0])")
+    await wait(()=>b("[...current.peers.values()][0].incomingScreen?.codec==='AV1'"),'AV1 again')
+    await b(`(()=>{
+      const p=[...current.peers.values()][0]
+      const row=n=>({framesDecoded:n*10,totalDecodeTime:n*.5})
+      for(let n=1;n<=4;n++)checkScreenCodec(current,p,{watching:true,inbound:row(n),previous:row(n-1)})
+    })()`)
+    await wait(()=>a("[...current.peers.values()][0].basicCodec===true&&[...current.peers.values()][0].subscribed"),'viewer asks for lighter codec')
+    await wait(()=>b("[...current.peers.values()][0].incomingScreen?.codec&&[...current.peers.values()][0].incomingScreen.codec!=='AV1'"),'slow viewer leaves AV1')
+    console.log('PASS: AV1 share with sender and viewer fallback')
+  }else console.log('AV1 unsupported, browser codec kept')
+  await a("window.beforeAdjust=current.screen;$('#switchShare').click();$('#shareOptions').quality.value='720';$('#shareOptions').fps.value='15';$('#shareOptions').mode.value='motion';$('#applyShare').click()")
+  await wait(()=>a(`(()=>{
+    const enc=[...current.peers.values()][0].videoSender.getParameters().encodings[0]
+    return !current.picking&&enc.maxBitrate===1300000&&enc.maxFramerate===15
+  })()`),'live quality change reaches the sender')
+  assert.ok(await a("current.screen===beforeAdjust&&current.screen.readyState==='live'&&!!current.screenAudio&&current.captureHeight===720&&current.screen.contentHint==='motion'"))
+  await wait(()=>b("dlg.open&&$('.viewer video').videoWidth>0&&!$('.shareAudio').hidden"),'viewer unaffected by quality change')
+  await a("$('#pauseShare').click()")
+  await wait(()=>b("!$('.pausedShare').hidden&&$('.viewerTools small').textContent.includes('已暂停')&&dlg.open"),'paused notice')
+  await wait(()=>a("![...current.peers.values()][0].videoSender.track&&![...current.peers.values()][0].mediaSender.track&&$('.liveInfo b').textContent.includes('1 人观看')"),'nothing sent while paused')
+  const frames="(async()=>[...(await [...current.peers.values()][0].pc.getStats()).values()].find(r=>r.type==='inbound-rtp'&&r.kind==='video').framesDecoded)()"
+  await delay(600)
+  const frozen=await b(frames)
+  await delay(700)
+  assert.equal(await b(frames),frozen)
+  await a("$('#pauseShare').click()")
+  await wait(async()=>await b(frames)>frozen+3&&await b("$('.pausedShare').hidden"),'frames resume')
+  console.log('PASS: change quality in place, pause and resume')
+  assert.ok(await b(`(()=>{
+    const stage=$('.stage'),video=$('.viewer video'),box=stage.getBoundingClientRect()
+    const at=(x,y)=>({clientX:box.left+x,clientY:box.top+y,bubbles:true,cancelable:true})
+    const left=()=>video.getBoundingClientRect().left-box.left
+    stage.dispatchEvent(new WheelEvent('wheel',{...at(100,50),deltaY:-120}))
+    const scale=video.getBoundingClientRect().width/box.width
+    if(!(scale>1.2)||Math.abs(left()-100*(1-scale))>1||video.controls)return false
+    for(let i=0;i<9;i++)$('#zoomIn').click()
+    if(!$('#zoomIn').disabled||$('#zoomReset').textContent!=='600%')return false
+    stage.setPointerCapture=()=>{}
+    stage.dispatchEvent(new PointerEvent('pointerdown',{...at(50,50),pointerId:7}))
+    stage.dispatchEvent(new PointerEvent('pointermove',{...at(9000,9000),pointerId:7}))
+    stage.dispatchEvent(new PointerEvent('pointerup',{...at(50,50),pointerId:7}))
+    if(Math.abs(left())>1)return false
+    $('#zoomReset').click()
+    return !video.style.transform&&video.controls&&$('#zoomOut').disabled
+  })()`))
+  console.log('PASS: viewer zoom at pointer, drag limits and reset')
   await b("dlg.close()")
   await wait(()=>a("![...current.peers.values()][0].videoSender.track"),'unsubscribe')
   assert.ok(await a("!current.peers.values().next().value.mediaSender.track&&$('.liveInfo b').textContent.includes('0 人观看')"))

@@ -270,13 +270,20 @@ function receive(s,event){
       p.sharing=screen
       p.menu?.refresh()
       p.hasSound=!!event.signal.withSound
+      p.sharePaused=screen&&!!event.signal.paused
+      if(!screen)p.askedLightCodec=false
       if(screen&&s.watching===id)s.updateShareAudio?.()
+      if(screen&&s.watching===id)s.updateShareQuality?.()
       if(!screen&&s.watching===id)endWatch(s)
       render()
       return
     }
     if(typeof watch==='boolean'){
       if(!p.videoSender)return
+      if(event.signal.lightCodec){
+        p.basicCodec=true
+        return applyScreenQuality(s,p)
+      }
       p.subscribed=!!(watch&&s.screen)
       await syncShareSender(s,p)
       return
