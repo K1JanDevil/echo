@@ -968,6 +968,9 @@ test('open pages are told about changes at once and refused ones stop waiting',a
   assert.equal(answer.status,200)
   assert.notEqual(answer.version,known)
   assert.ok(answer.took<1500,'a new channel is announced at once')
+  const late=await follow(guest,known)
+  answer=await late.request
+  assert.ok(answer.status===200&&answer.took>=350,'a page that is already behind gets one settled answer')
   known=await version(guest)
   page=await follow(guest,known)
   await act({op:'friends',action:'request',handle:'wait-guest'},owner)

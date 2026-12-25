@@ -34,46 +34,54 @@ async function poll(data,options){
   if(response.ok&&version)polled.set(data.op,{key,version,text:await response.clone().text()})
   return response
 }
-// The visible page keeps one request open and the server answers it when something changed.
-// Hidden pages and failed connections fall back to refreshing on a timer.
-const followed={live:false,busy:false,retry:0}
+// One page keeps a request open and the server answers it when something changed. This also works in
+// the background, where browsers slow timers down to one a minute and an incoming call would be missed.
+// Other open pages and failed connections refresh on a timer.
+const followed={live:false,busy:false,retry:0,claim:!document.hidden}
 function followChanges(){
   const viewer=accountState.me?.id,space=activeSpace()?.id
   if(followed.busy){
-    if(document.hidden||viewer!==followed.viewer||space!==followed.space)followed.stop.abort()
+    if(viewer!==followed.viewer||space!==followed.space)followed.stop.abort()
     return
   }
-  if(!viewer||document.hidden||Date.now()<followed.retry)return
-  Object.assign(followed,{busy:true,viewer,space,stop:new AbortController()})
-  // Browsers allow six connections per site, so only one of several open pages holds this one
-  const run=lock=>{
-    if(lock)return follow(viewer,space)
-    followed.retry=Date.now()+5000
-    followed.busy=false
-  }
-  if(navigator.locks)navigator.locks.request('echo-follow',{ifAvailable:true},run).catch(()=>{followed.busy=false})
-  else run(true)
+  if(!viewer||Date.now()<followed.retry)return
+  const stop=new AbortController()
+  Object.assign(followed,{busy:true,viewer,space,stop})
+  const run=()=>follow(viewer,space,stop)
+  const done=()=>{if(followed.stop===stop)followed.busy=false}
+  if(!navigator.locks)return run().finally(done)
+  // Browsers allow six connections per site, so open pages take turns: the one just brought to the
+  // front takes over, the others queue until it closes
+  const options=followed.claim?{steal:true}:{signal:stop.signal}
+  followed.claim=false
+  navigator.locks.request('echo-follow',options,run).catch(()=>stop.abort()).finally(done)
 }
-async function follow(viewer,space){
-  const {signal}=followed.stop
+async function follow(viewer,space,stop){
+  const {signal}=stop
   let known
   try{
     while(!signal.aborted){
-      const limit=setTimeout(()=>followed.stop.abort(),30000)
+      const limit=setTimeout(()=>stop.abort(),30000)
       const response=await post('/account',{op:'wait',viewer,space,known},{signal}).finally(()=>clearTimeout(limit))
       if(!response.ok)throw Error()
       if(response.status===200)known=(await response.json()).version
+      if(signal.aborted)break
       followed.live=true
       await Promise.all([refreshRoster(),refreshFriends(true)])
-      // A busy channel changes many times a second; one refresh covers them all
-      await new Promise(done=>setTimeout(done,400))
     }
   }catch{
     if(!signal.aborted)followed.retry=Date.now()+5000
-  }finally{followed.live=followed.busy=false}
+  }finally{if(followed.stop===stop)followed.live=false}
 }
 setInterval(followChanges,1000)
-document.addEventListener('visibilitychange',followChanges)
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||followed.live)return
+  followed.claim=true
+  followed.retry=0
+  followed.stop?.abort()
+  setTimeout(followChanges,50)
+})
+window.addEventListener('online',()=>{followed.retry=0;followChanges()})
 let current=null, mode=0
 matchMedia('(max-width:800px)').addEventListener('change',event=>{
   if(!event.matches&&mode===0)main.classList.remove('open')

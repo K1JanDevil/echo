@@ -1070,6 +1070,15 @@ async function testCall(){
   await a("$('.banList').open=true;$('.banList button').click()")
   await wait(()=>a("dlg.open&&!$('.banList')&&activeSpace().bans.length===0"),'ban lifted')
   await a('confirm=savedConfirm;dlg.close()')
+  // Browsers slow timers to one a minute in the background, so news must arrive without any timer
+  await b(`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));
+    window.savedTimers=[setTimeout];window.heldUnread=contacts[0].unread`)
+  await wait(()=>b('followed.live'),'background page keeps listening')
+  await b('window.setTimeout=()=>0')
+  await a("socialRequest({action:'send',target:contacts[0].id,text:'后台消息'}).then(()=>1)")
+  await wait(()=>b('contacts[0].unread>heldUnread'),'message reaches a background page without timers')
+  assert.ok(await b('followed.live'))
+  await b("window.setTimeout=savedTimers[0];delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
   console.log('PASS: friend request, approval, private chat during call, unread count and member removal')
   await a("openFriends();$('.dial').click()")
   await wait(()=>a('callBox.open&&!pendingCall.incoming'),'dial')

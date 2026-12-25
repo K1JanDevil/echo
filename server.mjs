@@ -119,8 +119,15 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
     return hash(parts.join('\n')).toString('base64url')
   }
   async function waitForChange(req,res,data){
-    const version=await pageVersion(req,res,data)
-    if(version!==data.known)return version
+    let version=await pageVersion(req,res,data)
+    if(version!==data.known){
+      if(data.known===undefined)return version
+      // Already changed again: let a busy moment settle so that one answer covers it
+      await new Promise(done=>setTimeout(done,400))
+      if(res.destroyed)return null
+      version=await pageVersion(req,res,data)
+      if(version!==data.known)return version
+    }
     const device=accounts.device(req)
     const own=[...waits].filter(wait=>wait.device===device)
     if(own.length>=4)own[0].done(null)
