@@ -10,15 +10,15 @@ function lobby(message=''){
   try{name=localStorage.getItem('echo.name')||''}catch{}
   main.className=''
   main.innerHTML=`<form class="lobby">
-    <div class="hero">${art}<h1>Echo</h1><span>和朋友一起聊聊</span></div>
-    <div id="notice" role="status"></div>
+    <div class="hero">${art}<h1>和朋友一起聊聊</h1><p>入场时麦克风关闭<br>最多 6 人同时通话<br>${locked?'需要服务器口令':'任何持有链接的人都可以加入'}</p></div>
+    <div class="fields"><div id="notice" role="status"></div>
     <label>你的昵称<input name="nickname" required maxlength="24" placeholder="朋友们怎么称呼你？" value="${esc(name)}"></label>
     <label>邀请链接或房间码<input name="invite" placeholder="留空创建新房间" value="${invited}"></label>
     <label id="titleField">房间名称<input name="roomTitle" maxlength="36" value="周末开黑"></label>
     ${locked?'<label>服务器口令<input name="secret" type="password" required autocomplete="current-password" placeholder="向服务器管理员获取"></label>':''}
-    <button class="primary">创建房间</button>
-    <p class="muted">入场时麦克风关闭 · 最多 6 人 · ${locked?'需要服务器口令':'任何持有链接的人都可以加入'}</p>
+    <button class="primary">创建房间</button></div>
   </form>`
+  $('footer').append(installButton)
   $('#hint').textContent='临时房间 · 聊天记录仅在本次通话中显示'
   $('#notice').textContent=message
   const form=$('.lobby')

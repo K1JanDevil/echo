@@ -164,7 +164,7 @@ function showSettings(){
   $('#panel').innerHTML=`<form id="preferences">
     <div class="prefTabs">${['通用','通知','快捷键'].map((name,i)=>`<button type="button" aria-pressed="${!i}">${name}</button>`).join('')}</div>
     <div class="prefPane">
-      <label>外观<select name="appearance">${theme.innerHTML}</select></label>
+      <label>外观<select name="appearance"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
       ${toggle('reduce','减少动画')}
       <p class="muted">设置保存在当前设备的浏览器或桌面客户端中。</p>
       ${isIos&&!isInstalled()?'<p class="muted">安装到主屏幕：在 Safari 中点分享按钮，选「添加到主屏幕」。</p>':''}
@@ -229,8 +229,7 @@ function showSettings(){
     try{
       if(native&&keys!==native.keys)await native.save(keys)
       prefs=next
-      theme.value=appearance
-      theme.onchange()
+      saveTheme(appearance)
       document.body.classList.toggle('reduce',prefs.reduce)
       if(prefs.quiet)$('#alertToast').hidden=true
       if(current?.key)render()
@@ -242,20 +241,21 @@ function showSettings(){
   dlg.showModal()
 }
 
-const theme=$('#theme'),systemDark=matchMedia('(prefers-color-scheme: dark)')
+const theme={value:'auto'},systemDark=matchMedia('(prefers-color-scheme: dark)')
 function applyTheme(){
   const dark=theme.value==='dark'||(theme.value==='auto'&&systemDark.matches)
   document.body.classList.toggle('dark',dark)
   // Installed app: the phone's status bar takes this colour
-  $('meta[name=theme-color]')?.setAttribute('content',dark?'#0c0e12':'#f3f4f7')
+  $('meta[name=theme-color]')?.setAttribute('content',dark?'#0c0e12':'#eceef6')
 }
 try{
   const saved=localStorage.getItem('echo.theme')
   if(['auto','light','dark'].includes(saved))theme.value=saved
 }catch{}
-theme.onchange=()=>{
+function saveTheme(value){
+  theme.value=value
   applyTheme()
-  try{localStorage.setItem('echo.theme',theme.value)}catch{}
+  try{localStorage.setItem('echo.theme',value)}catch{}
 }
 systemDark.addEventListener('change',applyTheme)
 applyTheme()

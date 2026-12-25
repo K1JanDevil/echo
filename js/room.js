@@ -101,67 +101,71 @@ async function peerMenu(id,x,y){
 function render(closeMenu=false){
   const s=current
   if(!s?.key)return
-  const info=!main.querySelector('section')?'':$('#notice')?.textContent||''
-  const peers=[...s.peers.values()]
+  const peers=[...s.peers.values()],space=s.channel?activeSpace():null
   const muted=s.muted||s.deaf
-  const canInvite=!s.direct&&(!s.channel||activeSpace().invite)
-  const roomType=s.direct?'好友通话':s.channel?activeSpace().label:'临时房间'
+  const canInvite=!s.direct&&(!s.channel||space.invite)
+  const roomType=s.direct?'好友通话':s.channel?space.label:'临时房间'
+  const limit=s.direct?2:space?.channels.find(c=>c.id===s.channel)?.capacity??6
+  const linked=peers.filter(p=>p.pc.connectionState==='connected').length
   const cards=[{user:{silenced:s.silenced,name:s.name+'（我）',color:s.color,photo:s.photo,muted:muted||sound.ptt&&!s.holding}},...peers]
-  $('nav').innerHTML=['频道视图','专注模式'].map((v,i)=>`<button class="${mode===i?'on':''}" onclick="mode=${i};render(true)">${v}</button>`).join('')
-  $('#hint').textContent=(sound.ptt?(muted?'麦克风关闭':s.holding?'正在发言':talkHint()+'发言'):'点对点语音')+' · '+peers.filter(p=>p.pc.connectionState==='connected').length+' / '+peers.length+' 位成员已连通'
   const menuOpen=!closeMenu&&main.classList.contains('open')
-  const search=$('#findChannel')
+  main.className=['grid','focus'][mode]+(s.channel?'':' solo')+(menuOpen?' open':'')
+  if(!main.querySelector('section'))main.innerHTML='<aside></aside><section><div class="top line"></div><div id="notice" role="status"></div><div class="alerts"></div><div class="shareArea"></div><div class="people"></div><div class="controls"></div></section>'
+
+  const aside=$('aside'),search=$('#findChannel')
   const selection=search&&document.activeElement===search?[search.selectionStart,search.selectionEnd]:null
   const channelScroll=$('aside .channelTree')?.scrollTop||0
-  const scrollTop=$('aside')?.scrollTop||0
-  const peopleScroll=$('.people')?.scrollTop||0
-  main.className=['grid','focus'][mode]+(menuOpen?' open':'')
-  main.innerHTML=`<aside><div class="brand line">${icon('logo')}Echo${button('cross','关闭','render(true)','push close')}</div>
-    ${s.channel?'<b>'+esc(activeSpace().label)+'</b>'+channelFilter(activeSpace())+'<div class="channelTree">'+channelList(activeSpace(),s.channel)+'</div>':`<div class="label">${s.direct?'好友通话':'当前房间'}</div>
-    <button class="room active" onclick="render(true)">${icon('sound')}<b style="overflow-wrap:anywhere">${esc(s.title)}</b></button>
-    `}
-    ${canInvite?'<button onclick="invite()">'+icon('add')+'邀请朋友</button>':''}
-    <button onclick="chat()">${icon('chat')}${s.direct?'好友私聊':'房间聊天'}</button>
+  if(patch(aside,`<div class="brand line">${icon('logo')}<b>${space?esc(space.label):'Echo'}</b>${button('cross','关闭','render(true)','push close')}</div>
+    ${space?channelFilter(space)+'<div class="channelTree">'+channelList(space,s.channel)+'</div>':''}
     <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
-    <div class="me line">${avatar(s.name,s.color??0,s.photo)}<div>${esc(s.name)}<br><small>${muted?'已静音':sound.ptt?(s.holding?'正在发言':talkHint()+'发言'):'麦克风已打开'}</small></div></div></aside>
-    <section><div class="top line">${button('menu','菜单',"main.classList.add('open')",'menu')}<b>${mode===1?esc(s.title):'语音空间'}</b>
-    <button class="push green" title="通话质量" onclick="networkInfo()" style="white-space:nowrap">● 网络</button>${canInvite?button('add','邀请朋友','invite()'):''}${button('chat','聊天','chat()')}${s.unread?'<span class="unreadCount" aria-label="'+s.unread+' 条未读消息">'+s.unread+'</span>':''}</div>
-    <div id="notice" role="status"></div>
-    ${s.inputLost?'<button class="inputLost" onclick="audioSettings()">麦克风已断开 · 重新选择设备 ›</button>':''}
-    ${shareStrip(s,peers)}
-    ${s.blocked?'<button class="primary" onclick="playAudio()">点击播放房间声音</button>':''}
-    <div class="hero">${art}<h1>${esc(s.title)}</h1><span title="${esc(roomType)}">${cards.length} / ${s.direct?2:s.channel?(activeSpace().channels.find(c=>c.id===s.channel)?.capacity??6):6} 人　·　${esc(roomType)}</span></div>
-    <div class="label caption">${s.direct?'通话成员':'频道成员'}　${cards.length}</div>
-    <div class="people">${cards.map(({user,pc,failed,audio,localMuted},i)=>{
-      const name=audio?peerName(s,user):user.name
-      const state=failed?'failed':pc?.connectionState
-      const status=user.silenced?'频道禁言':({new:'连接中',connecting:'连接中',failed:'语音连接失败',disconnected:'语音已中断'})[state]
-      return `<div id="member-${user.id||s.id}" class="person" ${audio?`data-peer-id="${user.id}"`:''}>${audio?`<button class="peerMore" aria-label="操作成员 ${esc(name)}" aria-haspopup="dialog">${localMuted?icon('mute'):'•••'}</button>`:''}${avatar(user.name,user.color??i,user.photo)}<span class="identity" title="${esc(name)}"><span class="nickname">${esc(name)}</span>${icon(user.muted?'mute':'mic')}</span>${status?'<small>'+status+'</small>':''}${audio&&!status?`<input class="volume" type="range" aria-label="成员音量" title="成员音量" min="0" max="100" value="${Math.round(audio.volume*100)}" oninput="current.peers.get('${user.id}').audio.volume=this.value/100">`:''}</div>`
-    }).join('')}</div>
-    <div class="controls">${button(muted?'mute':'mic',muted?'开启麦克风':'静音','mic()',muted?'off':'')}${button('ear',s.deaf?'恢复收听':'关闭收听并静音','setDeaf(!current.deaf)',s.deaf?'off':'')}${button('screen',s.screen?'停止共享':'共享屏幕','shareOptions()',s.screen?'off':'')}${button('settings','语音设置','audioSettings()')}${button('leave','离开房间','leave(current)','leave')}</div></section>`
-  for(const card of main.querySelectorAll('[data-peer-id]')){
-    const button=card.querySelector('.peerMore')
-    button.onclick=()=>{
-      const rect=button.getBoundingClientRect()
-      peerMenu(card.dataset.peerId,rect.left,rect.bottom)
+    <div class="me line">${avatar(s.name,s.color??0,s.photo)}<div>${esc(s.name)}<br><small>${muted?'已静音':sound.ptt?(s.holding?'正在发言':talkHint()+'发言'):'麦克风已打开'}</small></div>${button('gear','应用设置','showSettings()','push')}</div>`)){
+    if(selection&&$('#findChannel')&&!closeMenu){
+      $('#findChannel').focus({preventScroll:true})
+      $('#findChannel').setSelectionRange(...selection)
     }
-    card.oncontextmenu=e=>{
-      e.preventDefault()
-      peerMenu(card.dataset.peerId,e.clientX,e.clientY)
-    }
+    if(channelScroll&&$('aside .channelTree'))$('aside .channelTree').scrollTop=channelScroll
   }
-  bindPreviews(s)
+
+  patch($('.top'),`${button('menu','菜单',"main.classList.add('open')",'menu')}
+    <div class="roomInfo"><h1 title="${esc(s.title)}">${esc(s.title)}</h1><small title="${esc(roomType)}">${cards.length} / ${limit} 人 · ${esc(roomType)}</small></div>
+    <button class="linkState${linked<peers.length?' waiting':''}" title="通话质量" aria-label="通话质量" onclick="networkInfo()"><i></i><span>${peers.length?linked+' / '+peers.length+' 已连通':'网络'}</span></button>
+    <nav aria-label="选择布局">${[['频道视图','panels'],['专注模式','focus']].map(([name,key],i)=>`<button class="${mode===i?'on':''}" title="${name}" aria-pressed="${mode===i}" onclick="mode=${i};render(true)">${icon(key)}<span>${name}</span></button>`).join('')}</nav>
+    ${canInvite?button('add','邀请朋友','invite()'):''}${button('chat',s.direct?'好友私聊':'聊天','chat()')}${s.unread?'<span class="unreadCount" aria-label="'+s.unread+' 条未读消息">'+s.unread+'</span>':''}`)
+  patch($('.alerts'),(s.inputLost?'<button class="inputLost" onclick="audioSettings()">麦克风已断开 · 重新选择设备 ›</button>':'')+
+    (s.blocked?'<button class="primary" onclick="playAudio()">点击播放房间声音</button>':''))
+  const shares=$('.shareArea'),sources=[s.screen?.id,s.watching,s.peers.get(s.watching)?.video?.id].join()
+  if(patch(shares,shareStrip(s,peers))||shares.sources!==sources)bindPreviews(s)
+  shares.sources=sources
+
+  const people=$('.people'),inviting=canInvite&&!peers.length
+  people.dataset.count=cards.length+inviting
+  if(patch(people,cards.map(({user,pc,failed,audio,localMuted},i)=>{
+    const name=audio?peerName(s,user):user.name
+    const state=failed?'failed':pc?.connectionState
+    const status=user.silenced?'频道禁言':({new:'连接中',connecting:'连接中',failed:'语音连接失败',disconnected:'语音已中断'})[state]
+    return `<div id="member-${user.id||s.id}" class="person" style="--tint:#${colors[(user.color??i)%6].replace(' ',';--deep:#')}" ${audio?`data-peer-id="${user.id}"`:''}>${audio?`<button class="peerMore" aria-label="操作成员 ${esc(name)}" aria-haspopup="dialog">${localMuted?icon('mute'):'•••'}</button>`:''}${avatar(user.name,user.color??i,user.photo)}${status?'<small>'+status+'</small>':''}
+      <div class="tileBar"><span class="identity" title="${esc(name)}">${icon(user.muted?'mute':'mic')}<span class="nickname">${esc(name)}</span></span>${audio&&!status?'<input class="volume" type="range" aria-label="成员音量" title="成员音量" min="0" max="100">':''}</div></div>`
+  }).join('')+(inviting?'<button class="inviteTile" onclick="invite()">'+icon('add')+'<b>邀请朋友加入</b><small>把链接发给朋友，对方打开就能进来</small></button>':'')))
+    for(const card of people.querySelectorAll('[data-peer-id]')){
+      const id=card.dataset.peerId,more=card.querySelector('.peerMore'),volume=card.querySelector('.volume')
+      more.onclick=()=>{
+        const rect=more.getBoundingClientRect()
+        peerMenu(id,rect.left,rect.bottom)
+      }
+      card.oncontextmenu=e=>{
+        e.preventDefault()
+        peerMenu(id,e.clientX,e.clientY)
+      }
+      if(volume)volume.oninput=()=>{current.peers.get(id).audio.volume=volume.value/100}
+    }
+  for(const p of peers){
+    const volume=document.getElementById('member-'+p.user.id)?.querySelector('.volume')
+    if(volume)volume.value=Math.round(p.audio.volume*100)
+  }
+  patch($('.controls'),`${button(muted?'mute':'mic',muted?'开启麦克风':'静音','mic()',muted?'off':'')}${button('ear',s.deaf?'恢复收听':'关闭收听并静音','setDeaf(!current.deaf)',s.deaf?'off':'')}${button('screen',s.screen?'停止共享':'共享屏幕','shareOptions()',s.screen?'off':'')}${button('settings','语音设置','audioSettings()')}${button('leave','离开房间','leave(current)','leave')}`)
   placeTalkButton(s)
   keepAwake()
   updateCallBar(s)
-  if(selection&&$('#findChannel')&&!closeMenu){
-    $('#findChannel').focus({preventScroll:true})
-    $('#findChannel').setSelectionRange(...selection)
-  }
-  if(channelScroll&&$('aside .channelTree'))$('aside .channelTree').scrollTop=channelScroll
-  $('aside').scrollTop=scrollTop
-  $('.people').scrollTop=peopleScroll
-  notice(s,info)
   updateBadge()
 }
 function invite(){

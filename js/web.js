@@ -41,7 +41,8 @@ function placeTalkButton(s){
   if(!touchScreen||!sound.ptt||!s.track||s.muted||s.deaf||s.silenced)return talkButton.remove()
   talkButton.textContent=s.holding?'正在发言，松开结束':'按住说话'
   talkButton.classList.toggle('on',!!s.holding)
-  main.querySelector('.controls').before(talkButton)
+  const controls=main.querySelector('.controls')
+  if(controls.previousElementSibling!==talkButton)controls.before(talkButton)
 }
 
 // System notifications while the page is in the background; the desktop app has its own

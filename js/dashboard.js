@@ -45,9 +45,10 @@ function channelList(space,room){
     for(const c of channels){
       const manage=space.role!=='member'
       const listeners=c.listeners
-      result+=`<div class="channelRow"><button class="room ${room===c.id?'active':''}" data-channel="${c.id}" ${manage?'draggable="true" title="拖动排序，或按 Alt + ↑ / ↓" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"':''} onclick="enterChannel('${c.id}')">${icon('sound')}<span>${esc(c.label)}</span>${unreadBadge([c])}${listeners?`<small class="occupancy">${listeners.length}/${c.capacity}</small>`:''}${c.access==='admins'?'<small>管理</small>':c.access==='password'?'<small>密码</small>':''}</button>${manage?`<button class="channelSettings" title="频道管理" aria-label="管理 ${esc(c.label)}" onclick="manageChannel('${c.id}')">${icon('settings')}</button>`:''}${channelNotificationButton(c)}</div>`
+      result+=`<div class="channelItem"><div class="channelRow"><button class="room ${room===c.id?'active':''}" data-channel="${c.id}" ${manage?'draggable="true" title="拖动排序，或按 Alt + ↑ / ↓" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"':''} onclick="enterChannel('${c.id}')">${icon('sound')}<span>${esc(c.label)}</span>${unreadBadge([c])}${listeners?`<small class="occupancy">${listeners.length}/${c.capacity}</small>`:''}${c.access==='admins'?'<small>管理</small>':c.access==='password'?'<small>密码</small>':''}</button>${manage?`<button class="channelSettings" title="频道管理" aria-label="管理 ${esc(c.label)}" onclick="manageChannel('${c.id}')">${icon('settings')}</button>`:''}${channelNotificationButton(c)}</div>`
       if(listeners?.length)result+='<div class="listeners">'+listeners.map(p=>
         `<div title="${esc(p.name)} · ${p.silenced?'禁言':p.muted?'已静音':'麦克风开启'}">${icon(p.muted?'mute':'mic')}<span>${esc(p.name)}</span>${badgeTags(space,p.badges)}${p.silenced?'<small>禁言</small>':''}</div>`).join('')+'</div>'
+      result+='</div>'
     }
     result+='</div>'
   }
@@ -59,22 +60,25 @@ function dashboard(message=''){
   const invite=invitation()
   document.body.classList.add('home')
   main.className='dashboard'
-  main.innerHTML=`<div class="desk">
-    <div class="line">${avatar(me.nick,me.color,me.photo)}<b>${esc(me.nick)}</b><button class="push" onclick="editor('profile')">资料</button><button onclick="act({op:'logout'})">退出账号</button></div>
-    <div class="line socialBar">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}<small class="push">@${esc(me.login)}</small></div>
+  main.innerHTML=`<div class="desk"><div class="deskSide">
+    <div class="brand line">${icon('logo')}Echo</div>
+    <div class="line sideTitle"><h3>我的服务器</h3><button class="push" onclick="editor('accept')">加入</button><button onclick="editor('create')">新建</button></div>
+    <div class="spaceList">${spaces.map(v=>`<button class="spaceItem${v===space?' on':''}" ${v===space?'aria-current="true"':''} onclick="selected='${v.id}';dashboard()"><i>${esc([...v.label][0])}</i><span>${esc(v.label)}<small>${ranks[v.role]}</small></span></button>`).join('')}</div>
+    <button class="temporary" onclick="lobby()">${icon('sound')}临时房间</button>
+    <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
+    <div class="me line">${avatar(me.nick,me.color,me.photo)}<div>${esc(me.nick)}<br><small>@${esc(me.login)}</small></div>${button('gear','应用设置','showSettings()','push')}</div>
+    <div class="line meActions"><button onclick="editor('profile')">资料</button><button onclick="act({op:'logout'})">退出账号</button></div>
+  </div><div class="deskMain">
+    ${space?`<div class="line deskHead"><h2>${esc(space.label)}</h2><button id="memberCount" onclick="editor('people')">成员 ${space.people.length}</button>
+    <span class="push"></span>${space.invite?`<button onclick="editor('invite')">邀请</button><button onclick="editor('channel')">新建频道</button>`:''}
+    <button onclick="act({op:'state'})">刷新</button></div>`:''}
     <div id="notice" role="status"></div>
     ${invite?'<button class="primary" onclick="editor(\'accept\')">查看服务器邀请</button>':''}
-    <div class="line"><h3>我的服务器</h3><button class="push" onclick="editor('accept')">加入</button><button class="primary" onclick="editor('create')">新建</button></div>
-    ${space?`<select id="spaceSelect" aria-label="切换服务器" onchange="selected=this.value;dashboard()">${spaces.map(v=>`<option value="${v.id}" ${v.id===space.id?'selected':''}>${esc(v.label)} · ${ranks[v.role]}</option>`).join('')}</select>
-    <div class="line actions"><button id="memberCount" onclick="editor('people')">成员 ${space.people.length}</button>
-    ${space.invite?`<button onclick="editor('invite')">邀请</button><button onclick="editor('channel')">新建频道</button>`:''}
-    <button class="push" onclick="act({op:'state'})">刷新</button></div>
-    ${channelFilter(space)}<div class="channelGroup channelTree">${channelList(space)}</div>`:`<div class="hero">${art}<h1>一起聊聊</h1><span>创建服务器，或用朋友的邀请加入</span></div>`}
-    <button class="temporary" onclick="lobby()">进入临时房间大厅</button>
-  </div>`
+    ${space?`${channelFilter(space)}<div class="channelGroup channelTree">${channelList(space)}</div>`:`<div class="hero">${art}<h1>一起聊聊</h1><p>创建服务器，或用朋友的邀请加入</p><div class="line"><button class="primary" onclick="editor('create')">新建服务器</button><button onclick="editor('accept')">用邀请加入</button></div></div>`}
+  </div></div>`
+  $('.deskSide .meActions').append(installButton)
   $('#notice').textContent=message
   updateBadge()
-  $('#hint').textContent='选择频道进入语音 · 入场默认静音'
 }
 async function act(data){
   if(waiting)return

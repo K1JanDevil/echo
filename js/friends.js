@@ -2,7 +2,7 @@
 let contacts=[],conversation='',revision=0,refreshing=false
 function friendsButton(){
   if(!accountState.me)return ''
-  return '<button class="friendsLink" onclick="openFriends()">好友 <span class="friendCount"></span></button>'
+  return '<button type="button" class="friendsLink" title="好友" onclick="openFriends()">'+icon('friends')+'<b>好友</b><span class="friendCount"></span></button>'
 }
 function updateBadge(){
   const count=contacts.reduce((n,c)=>n+(c.status==='received'?1:c.unread||0),0)

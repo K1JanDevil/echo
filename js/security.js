@@ -1,7 +1,7 @@
 // Login notices belong to the current browser session, not to local storage.
 let loginAlert=null
 function securityButton(){
-  return accountState.me?'<button class="securityLink" onclick="openSecurity()">账号安全<span '+(loginAlert?'':'hidden')+'> · 新登录</span></button>':''
+  return accountState.me?'<button type="button" class="securityLink" title="账号安全" onclick="openSecurity()">'+icon('shield')+'<b>安全</b><span '+(loginAlert?'':'hidden')+'>新登录</span></button>':''
 }
 function loginNotice(alert){
   const fresh=alert&&alert.device!==loginAlert?.device

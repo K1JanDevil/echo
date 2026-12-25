@@ -1,15 +1,12 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#f3f4f7">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#eceef6">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><meta name="apple-mobile-web-app-title" content="Echo"><meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%235b55e6'/%3E%3Cpath d='M5 10v4M8.5 7v10M12 4v16M15.5 8v8M19 10v4' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>Echo · 语音空间实时通话</title>
 <link rel="stylesheet" href="/css/style.css">
-<header><span>Echo　/　语音空间</span><nav aria-label="选择布局"></nav>
-<div class="line topPrefs"><select id="theme" aria-label="外观主题">
-  <option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
-</select><button id="openPrefs" onclick="showSettings()" title="应用设置" aria-label="应用设置">设置</button></div></header><div id="alertToast" role="status" hidden></div>
-<main></main><footer><span id="hint"></span><span><button id="installApp" hidden>安装应用</button> Echo · 预览版</span></footer>
+<header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M8 6v12M13 2v20M18 7v10M23 10v4"/></svg><span>Echo</span><button id="openPrefs" class="push" onclick="showSettings()">设置</button></header><div id="alertToast" role="status" hidden></div>
+<main></main><footer><span id="hint"></span><button id="installApp" hidden>安装应用</button></footer>
 <div id="updateBar" role="status" hidden>Echo 已更新 <button>刷新使用新版</button></div>
 <dialog aria-labelledby="dialogTitle"><div class="line"><h3 id="dialogTitle"></h3><button class="push" onclick="dlg.close()">关闭</button></div><div id="panel"></div></dialog>
 <script defer src="/js/account.js"></script>

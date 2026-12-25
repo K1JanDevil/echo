@@ -1,6 +1,6 @@
 function inboxButton(){
   if(!accountState.me)return ''
-  return '<button class="inboxLink" type="button" onclick="openInbox()">未读收件箱</button>'
+  return '<button type="button" class="inboxLink" title="未读收件箱" onclick="openInbox()">'+icon('inbox')+'<b>未读</b></button>'
 }
 
 function openInbox(){

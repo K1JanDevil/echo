@@ -1,5 +1,5 @@
 function storageButton(){
-  return accountState.me?'<button type="button" onclick="openStorage()">存储空间</button>':''
+  return accountState.me?'<button type="button" class="storageLink" title="存储空间" onclick="openStorage()">'+icon('disk')+'<b>存储</b></button>':''
 }
 
 function openStorage(){
