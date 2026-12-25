@@ -317,8 +317,22 @@ async function testCall(){
     check(sent(720,2000000),4000000,1500)
     if(p.shareWarm)return false
     for(let i=0;i<4;i++)check(sent(720,90000),500000,2000+250*i)
+    if(p.shareShrunk!==2)return false
+    // 360p holds at a modest rate, steps up when there is room, and gives way only when it fails too
+    for(let i=0;i<20;i++)check(sent(360,150000),400000,3000+250*i)
+    if(p.shareShrunk!==2)return false
+    for(let i=0;i<8;i++)check(sent(360,260000),400000,9000+250*i)
+    if(p.shareShrunk!==720/540)return false
+    for(let i=0;i<8;i++)check(sent(540,60000),200000,12000+250*i)
+    if(p.shareShrunk!==2)return false
+    for(let i=0;i<8;i++)check(sent(360,50000),100000,15000+250*i)
     if(p.shareShrunk!==4)return false
-    for(let i=0;i<6;i++)check(sent(180,300000),1500000,4000+250*i)
+    s.captureFps=60
+    p.shareShrunk=2
+    for(let i=0;i<12;i++)check({...sent(360,140000),framesPerSecond:20},300000,18000+250*i)
+    if(p.shareShrunk!==2)return false
+    s.captureFps=30
+    for(let i=0;i<6;i++)check(sent(180,300000),1500000,40000+250*i)
     if(p.shareShrunk||!p.shareWarm)return false
     s.captureMode='detail'
     warmShare(s,p,9000,4000)

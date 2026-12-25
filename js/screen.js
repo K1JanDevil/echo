@@ -7,6 +7,8 @@ const shareLevels=[
   {rate:.22,maxBitrate:300000,maxFramerate:20,detail:.33,motion:.67,detailScale:2.5}
 ]
 const detailFloor=360
+// Heights a struggling motion share steps back up through
+const shareSizes=[180,360,540,720]
 function shareMotion(s){
   return s.captureMode==='motion'||s.captureMode==='auto'&&s.captureFps>=50
 }
@@ -103,7 +105,7 @@ function queueScreenQuality(s,p){
 // large picture at one frame per second. Hold the size while the estimate climbs, and shrink at once
 // when the bitrate cannot carry the current size.
 function warmShare(s,p,now,duration){
-  p.shareShrunk=p.shareSmall=p.shareStarved=0
+  p.shareShrunk=p.shareSmall=p.shareStarved=p.shareRoom=0
   p.shareWarm=shareMotion(s)?{track:s.screen,from:now,until:now+duration}:null
 }
 function checkShareSize(s,p,{outgoing,source,capacity},now){
@@ -121,15 +123,29 @@ function checkShareSize(s,p,{outgoing,source,capacity},now){
     return queueScreenQuality(s,p)
   }
   const side=Math.min(source.width,source.height)
-  const sent=Math.min(outgoing.frameWidth,outgoing.frameHeight)
-  const next=p.shareShrunk||outgoing.targetBitrate<200000?180:360
-  const starved=sent>next&&(p.shareShrunk?outgoing.framesPerSecond<s.captureFps*.4:
-    outgoing.targetBitrate<outgoing.frameWidth*outgoing.frameHeight*s.captureFps*.006)
+  const size=p.shareShrunk?Math.round(side/p.shareShrunk):Math.min(outgoing.frameWidth,outgoing.frameHeight)
+  // The lowest level caps a 60 fps share at 20 fps, which is not a sign of a failing link
+  const fps=Math.min(s.captureFps,30)
+  const pixelRate=height=>source.width*source.height*(height/side)**2*fps
+  const {targetBitrate:target,framesPerSecond:sentFps}=outgoing
+  // 180p is the last resort: text is lost there, so the link has to fail at 360p first
+  const starved=size>360?target<pixelRate(size)*.006||!!p.shareShrunk&&sentFps<fps*.4:
+    size>180&&(target<70000||target<150000&&sentFps<fps*.4)
   p.shareStarved=starved?(p.shareStarved||0)+1:0
-  if(p.shareStarved>=4){
-    p.shareShrunk=side/next
-    p.shareStarved=p.shareSmall=0
+  if(p.shareStarved>=(p.shareShrunk?8:4)){
+    // A size that just failed is tried again later and later
+    p.shareStepWait=Math.min(60000,(p.shareStepWait||2000)*2)
+    p.shareStepAgain=now+p.shareStepWait
+    p.shareShrunk=side/(size>360?360:180)
+    p.shareStarved=p.shareSmall=p.shareRoom=0
     setVoiceTight(s,p,true)
+    return queueScreenQuality(s,p)
+  }
+  const larger=p.shareShrunk&&shareSizes.find(step=>step>size&&step<side)
+  p.shareRoom=larger&&!starved&&target>=pixelRate(larger)*.014?(p.shareRoom||0)+1:0
+  if(p.shareRoom>=8&&now>=(p.shareStepAgain||0)){
+    p.shareShrunk=side/larger
+    p.shareRoom=0
     return queueScreenQuality(s,p)
   }
   const small=capacity>=load*.025&&!(p.shareLevel>2)&&outgoing.frameHeight<source.height*.9
@@ -269,7 +285,7 @@ async function syncShareSender(s,p){
     if(p.mediaSender)await p.mediaSender.replaceTrack(track&&track===s.screen&&s.screenAudio||null)
     p.viewing=p.subscribed&&!!s.screen
     p.appliedScreenQuality=null
-    p.shareWarmWait=p.shareWarmAgain=p.shareCalm=p.shareCalmWait=0
+    p.shareWarmWait=p.shareWarmAgain=p.shareStepWait=p.shareStepAgain=p.shareCalm=p.shareCalmWait=0
     if(track)warmShare(s,p,performance.now(),3000)
     if(track)await applyScreenQuality(s,p)
   }catch{
