@@ -57,6 +57,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     CREATE TABLE IF NOT EXISTS members(
       space TEXT REFERENCES spaces,account TEXT REFERENCES accounts,role TEXT,
       PRIMARY KEY(space,account));
+    CREATE TABLE IF NOT EXISTS space_bans(
+      space TEXT REFERENCES spaces,account TEXT REFERENCES accounts,actor TEXT NOT NULL,created INTEGER NOT NULL,
+      PRIMARY KEY(space,account));
     CREATE TABLE IF NOT EXISTS announcements(
       space TEXT PRIMARY KEY REFERENCES spaces,body TEXT NOT NULL,author TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS badges(
@@ -474,10 +477,16 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       db.exec('COMMIT')
     }catch(e){db.exec('ROLLBACK');throw e}
   }
+  // Admins cannot undo a decision made by the owner
+  const canUnban=(space,rank,actor)=>rank==='owner'||rank==='admin'&&role(space,actor)!=='owner'
   function info(id){
     const spaces=all('SELECT s.id,s.label,m.role FROM spaces s JOIN members m ON s.id=m.space WHERE m.account=? ORDER BY m.rowid',id)
     for(const space of spaces){
-      if(space.role!=='member')space.invite=get('SELECT invite FROM spaces WHERE id=?',space.id).invite
+      if(space.role!=='member'){
+        space.invite=get('SELECT invite FROM spaces WHERE id=?',space.id).invite
+        space.bans=all('SELECT a.id,a.nick,a.login,a.color,b.actor,b.created FROM space_bans b JOIN accounts a ON a.id=b.account WHERE b.space=? ORDER BY b.created DESC,b.rowid DESC',space.id)
+          .map(({actor,...ban})=>({...ban,removable:canUnban(space.id,space.role,actor)}))
+      }
       if(space.role==='owner'){
         const listing=get('SELECT topic,description,published FROM space_listings WHERE space=?',space.id)
         space.listing=listing?{...listing,published:!!listing.published}:null
@@ -510,6 +519,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         space=get('SELECT id FROM spaces WHERE invite=?',invite)?.id
         check(space,'邀请无效或已更新',404)
       }else check(get('SELECT 1 FROM space_listings WHERE space=? AND published=1',space),'这个域已从大厅撤下',404)
+      check(!get('SELECT 1 FROM space_bans WHERE space=? AND account=?',space,id),'你已被这个服务器封禁，无法加入',403)
       if(run('INSERT OR IGNORE INTO members VALUES(?,?,?)',space,id,'member').changes){
         run(`INSERT OR REPLACE INTO channel_reads SELECT c.id,?,max(t.id) FROM channels c
           JOIN messages t ON t.channel=c.id WHERE c.space=? GROUP BY c.id`,id,space)
@@ -1044,18 +1054,31 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       check(typeof description==='string'&&description.length<=160,'招募介绍最多 160 个字符')
       check(typeof published==='boolean')
       run('INSERT OR REPLACE INTO space_listings VALUES(?,?,?,?)',sid,topic,description.trim(),Number(published))
-    }else if(op==='kick'||op==='depart'){
+    }else if(op==='kick'||op==='ban'||op==='depart'){
       const sid=field(space,24)
       const target=op==='depart'?id:field(data.target,24)
       const rank=role(sid,id),other=role(sid,target)
       check(other&&other!=='owner','服主不能退出或被移除',403)
       check(op==='depart'||(target!==id&&(rank==='owner'||rank==='admin'&&other==='member')),'权限不足',403)
-      run('DELETE FROM channel_reads WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
-      run('DELETE FROM channel_unread_marks WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
-      run('DELETE FROM channel_mutes WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)',target,sid)
-      run('DELETE FROM members WHERE space=? AND account=?',sid,target)
-      audit(sid,id,op==='kick'?'移出成员':'退出服务器','@'+profile(target).login)
+      db.exec('BEGIN IMMEDIATE')
+      try{
+        for(const table of ['channel_reads','channel_unread_marks','channel_mutes']){
+          run(`DELETE FROM ${table} WHERE account=? AND channel IN (SELECT id FROM channels WHERE space=?)`,target,sid)
+        }
+        run('DELETE FROM members WHERE space=? AND account=?',sid,target)
+        if(op==='ban')run('INSERT OR REPLACE INTO space_bans VALUES(?,?,?,?)',sid,target,id,Date.now())
+        audit(sid,id,({kick:'移出成员',ban:'封禁成员',depart:'退出服务器'})[op],'@'+profile(target).login)
+        db.exec('COMMIT')
+      }catch(e){db.exec('ROLLBACK');throw e}
       disconnect(sid,target)
+    }else if(op==='unban'){
+      const sid=field(space,24),target=field(data.target,24),rank=role(sid,id)
+      check(rank==='owner'||rank==='admin','权限不足',403)
+      const ban=get('SELECT actor FROM space_bans WHERE space=? AND account=?',sid,target)
+      check(ban,'该用户未被封禁',404)
+      check(canUnban(sid,rank,ban.actor),'服主设置的封禁只能由服主解除',403)
+      run('DELETE FROM space_bans WHERE space=? AND account=?',sid,target)
+      audit(sid,id,'解除封禁','@'+profile(target).login)
     }else if(op!=='state'){
       const sid=field(space,24)
       const rank=role(sid,id)

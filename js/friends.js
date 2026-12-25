@@ -329,7 +329,11 @@ async function refreshFriends(force=false){
   finally{refreshing=false}
 }
 function manageMember(op,target){
-  const text=op==='depart'?'退出服务器后需通过邀请重新加入，确定退出吗？':'将该成员移出服务器并断开其频道连接？对方仍能通过有效邀请重新加入。'
+  const text={
+    depart:'退出服务器后，需要通过邀请或发现大厅重新加入。确定退出吗？',
+    kick:'将该成员移出服务器并断开其频道连接？对方仍能通过有效邀请或发现大厅重新加入。',
+    ban:'封禁后，该成员会被移出服务器，也不能再通过邀请或发现大厅加入，直到解除封禁。确定封禁吗？'
+  }[op]
   if(confirm(text))act({op,space:activeSpace().id,target})
 }
 setInterval(()=>refreshFriends(),4000)

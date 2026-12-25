@@ -94,7 +94,7 @@ async function act(data){
     dashboard(data.op==='spaceListing'?(data.published?'已在发现大厅展示':'已保存为私有设置'):'')
     if(invitation()&&['login','register'].includes(data.op))editor('accept')
     if(data.op==='rotate')editor('invite')
-    if(data.op==='role'||data.op==='kick')editor('people')
+    if(['role','kick','ban','unban'].includes(data.op))editor('people')
   }catch(e){
     if(authForm&&(!authForm.isConnected||!dlg.open))return
     if(authForm&&e.retryAfter>0){
@@ -139,7 +139,10 @@ function editor(op){
   if(op==='people'){
     content=space.people.map(p=>`<div class="line member manageRow">${avatar(p.nick,p.color,p.photo)}<div class="contactName">${esc(p.nick)}<br><small>@${esc(p.login)} · ${ranks[p.role]}</small>${badgeTags(space,space.badges?.filter(b=>b.members.includes(p.id)).map(b=>b.id))}</div>
       ${space.role==='owner'&&p.role!=='owner'?`<button type="button" onclick="act({op:'role',space:'${space.id}',target:'${p.id}',role:'${p.role==='admin'?'member':'admin'}'})">${p.role==='member'?'设为管理员':'设为成员'}</button>`:''}
-      ${p.id!==me.id&&p.role!=='owner'&&(space.role==='owner'||space.role==='admin'&&p.role==='member')?`<button type="button" onclick="manageMember('kick','${p.id}')">移出</button>`:''}</div>`).join('')
+      ${p.id!==me.id&&p.role!=='owner'&&(space.role==='owner'||space.role==='admin'&&p.role==='member')?`<button type="button" onclick="manageMember('kick','${p.id}')">移出</button><button type="button" onclick="manageMember('ban','${p.id}')">封禁</button>`:''}</div>`).join('')
+    if(space.bans?.length)content+=`<details class="banList"><summary>已封禁 ${space.bans.length}</summary>${space.bans.map(p=>
+      `<div class="line member manageRow">${avatar(p.nick,p.color)}<div class="contactName">${esc(p.nick)}<br><small>@${esc(p.login)} · ${new Date(p.created).toLocaleDateString('zh-CN')}</small></div>
+      ${p.removable?`<button type="button" onclick="act({op:'unban',space:'${space.id}',target:'${p.id}'})">解除封禁</button>`:'<small>由服主封禁</small>'}</div>`).join('')}</details>`
     if(space.role!=='owner')content+='<button type="button" onclick="manageMember(\'depart\')">退出服务器</button>'
   }
   $('#panel').innerHTML=`<form id="editor">${content}<p id="editorError" role="alert"></p>${['invite','people'].includes(op)?'':'<button class="primary">'+(['profile','listing'].includes(op)?'保存':titles[op])+'</button>'}</form>`
