@@ -132,6 +132,13 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         JOIN messages t ON t.channel=c.id GROUP BY c.id,m.account;
       COMMIT;`)
   }
+  // Accounts used to start with the same colour. Spread those out once; later choices are kept.
+  if(get("PRAGMA user_version").user_version<1){
+    db.exec(`BEGIN IMMEDIATE;
+      UPDATE accounts SET color=(SELECT count(*) FROM accounts earlier WHERE earlier.rowid<accounts.rowid)%6 WHERE color=0;
+      PRAGMA user_version=1;
+      COMMIT;`)
+  }
   const sessions=new Map()
   const passwordGuard=loginGuard()
   function revoke(key){
@@ -842,7 +849,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         const secret=await derive(data.pass,salt,64)
         check(!get('SELECT id FROM accounts WHERE login=?',login),'该账号已注册',409)
         uid=token()
-        run('INSERT INTO accounts VALUES(?,?,?,?,?,?)',uid,login,salt,secret,field(data.nick,24),0)
+        run('INSERT INTO accounts VALUES(?,?,?,?,?,?)',uid,login,salt,secret,field(data.nick,24),get('SELECT count(*) total FROM accounts').total%6)
       }else{
         const valid=await verifyLogin(login,async()=>{
           const secret=await derive(data.pass,salt,64)

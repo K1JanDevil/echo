@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {loginGuard} from './login-guard.mjs'
+import {DatabaseSync} from 'node:sqlite'
 
 test('device isolation, channel revocation and password rotation',async t=>{
   const server=createServer()
@@ -767,4 +768,37 @@ test('page files are compressed and revalidated, unchanged refreshes carry no bo
   const changed=await post({...roster,known})
   assert.equal(changed.status,200)
   assert.equal((await changed.json()).people[0].nick,'renamed')
+})
+
+test('accounts get different avatar colours, older ones are spread out once',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'echo-colors-')),file=join(dir,'echo.sqlite')
+  const open=async()=>{
+    const server=createServer([],{database:file})
+    await new Promise(done=>server.listen(0,'127.0.0.1',done))
+    const url='http://127.0.0.1:'+server.address().port+'/account'
+    const call=async(data,cookie='')=>{
+      const res=await fetch(url,{method:'POST',headers:{'content-type':'application/json',cookie},body:JSON.stringify(data)})
+      return {state:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]}
+    }
+    return {call,close:()=>{server.closeAllConnections();return new Promise(done=>server.close(done))}}
+  }
+  const color=async(app,login)=>(await app.call({op:'login',login,pass:'password-1'})).state.me.color
+  let app=await open()
+  const colors=[]
+  for(let i=0;i<7;i++)colors.push((await app.call({op:'register',login:'user'+i,pass:'password-1',nick:'U'+i})).state.me.color)
+  assert.deepEqual(colors,[0,1,2,3,4,5,0])
+  await app.close()
+  const db=new DatabaseSync(file)
+  db.exec("UPDATE accounts SET color=0;UPDATE accounts SET color=4 WHERE login='user1';PRAGMA user_version=0")
+  db.close()
+  app=await open()
+  assert.deepEqual([await color(app,'user0'),await color(app,'user1'),await color(app,'user2')],[0,4,2])
+  const {cookie}=await app.call({op:'login',login:'user2',pass:'password-1'})
+  await app.call({op:'profile',nick:'U2',color:0},cookie)
+  await app.close()
+  app=await open()
+  assert.equal(await color(app,'user2'),0,'a chosen colour survives restarts')
+  await app.close()
+  unlinkSync(file)
+  rmdirSync(dir)
 })
