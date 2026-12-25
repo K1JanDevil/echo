@@ -1,6 +1,6 @@
 # Echo 网页语音
 
-**[下载 Echo v0.15.1（Windows x64 安装包）](https://github.com/K1JanDevil/echo/releases/download/v0.15.1/Echo-Setup-0.15.1-x64.exe)**
+**[下载 Echo v0.15.2（Windows x64 安装包）](https://github.com/K1JanDevil/echo/releases/download/v0.15.2/Echo-Setup-0.15.2-x64.exe)**
 
 ## 本机运行
 
