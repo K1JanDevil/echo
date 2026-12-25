@@ -336,6 +336,6 @@ function manageMember(op,target){
   }[op]
   if(confirm(text))act({op,space:activeSpace().id,target})
 }
-setInterval(()=>refreshFriends(),4000)
-setInterval(()=>{if(pendingCall)refreshFriends()},1000)
+setInterval(()=>{if(!followed.live)refreshFriends()},4000)
+setInterval(()=>{if(pendingCall&&!followed.live)refreshFriends()},1000)
 window.addEventListener('focus',()=>refreshFriends())

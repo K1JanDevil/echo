@@ -97,6 +97,58 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       member.close()
     }
   })
+  // Open pages wait here and are answered as soon as something they show has changed
+  const waits=new Set(),reading=new Set(['wait','roster','state','discover','audit','unreadInbox','storage'])
+  let nudged=null
+  function nudge(){
+    if(nudged||!waits.size)return
+    nudged=setTimeout(()=>{
+      nudged=null
+      for(const wait of waits)wait.check()
+    },40)
+  }
+  async function pageVersion(req,res,{viewer,space}){
+    const parts=[JSON.stringify(await accounts.api(req,res,{op:'friends',viewer}))]
+    if(space!==undefined){
+      try{parts.push(JSON.stringify(await accounts.api(req,res,{op:'roster',viewer,space})))}
+      catch(e){
+        if(!e.status)throw e
+        parts.push('refused '+e.status)
+      }
+    }
+    return hash(parts.join('\n')).toString('base64url')
+  }
+  async function waitForChange(req,res,data){
+    const version=await pageVersion(req,res,data)
+    if(version!==data.known)return version
+    const device=accounts.device(req)
+    const own=[...waits].filter(wait=>wait.device===device)
+    if(own.length>=4)own[0].done(null)
+    return new Promise((resolve,reject)=>{
+      let busy=false,again=false
+      const finish=(settle,value)=>{
+        clearInterval(timer)
+        clearTimeout(limit)
+        if(waits.delete(wait))settle(value)
+      }
+      const wait={device,done:value=>finish(resolve,value),async check(){
+        if(busy){again=true;return}
+        busy=true
+        try{
+          do{
+            again=false
+            const next=await pageVersion(req,res,data)
+            if(next!==data.known)return wait.done(next)
+          }while(again&&waits.has(wait))
+        }catch(e){finish(reject,e)}
+        finally{busy=false}
+      }}
+      waits.add(wait)
+      // Presence and unanswered calls run out by time alone, without a request to announce it
+      const timer=setInterval(wait.check,5000),limit=setTimeout(()=>wait.done(null),20000)
+      res.once('close',()=>wait.done(null))
+    })
+  }
   const joins=new Map(),authAttempts=new Map()
   function credentials(id){
     if(!turnSecret)return iceServers
@@ -162,6 +214,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         return res.end(zipped)
       }
       if(req.method!=='POST')return end(404)
+      if(req.url==='/upload')res.once('finish',nudge)
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return end(403)
       if(req.url==='/upload'&&req.headers['content-type']==='application/octet-stream'){
         let uploader='',counted=false
@@ -230,6 +283,9 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         res.setHeader('Content-Disposition','attachment')
         return end(200,bytes)
       }
+      const quiet=req.url==='/history'||req.url==='/event'&&data.type==='signal'||
+        req.url==='/account'&&(reading.has(data.op)||data.op==='friends'&&!data.action)
+      if(!quiet)res.once('finish',nudge)
       const auth=req.url==='/account'&&['login','register'].includes(data.op)
       const changing=req.url==='/account'&&data.op==='security'&&data.action==='password'
       const now=Date.now()
@@ -248,6 +304,13 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       }
       if(req.url==='/account'){
         try{
+          if(data.op==='wait'){
+            const version=await waitForChange(req,res,data)
+            if(res.destroyed)return
+            if(!version)return end(204)
+            res.setHeader('Content-Type','application/json')
+            return end(200,JSON.stringify({version}))
+          }
           const state=await accounts.api(req,res,data)
           if(data.op==='profile'&&state?.me)syncProfile(state.me)
           res.setHeader('Content-Type','application/json')
@@ -303,6 +366,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
           }
           if(direct)channel.end()
           res.end()
+          nudge()
         }
         const timer=setInterval(()=>send({type:'ping'}),12000)
         // Reissue relay credentials at three quarters of their lifetime so they never lapse mid-call
@@ -325,6 +389,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         const member={key,device,send,close,user,peers,broadcast,publish,log,group,since:now,count:0,direct,channel:data.channel,space:channel?.space,account:channel?.account}
         peers.set(id,member)
         sessions.set(key,member)
+        nudge()
         return
       }
       if(!['/event','/change','/read','/history','/unread'].includes(req.url))return end(404)
@@ -386,7 +451,11 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
     }catch{if(!res.headersSent)end(400);else res.destroy()}
   }
   const server=tls?https.createServer(tls,handler):http.createServer(handler)
-  server.once('close',accounts.close)
+  server.once('close',()=>{
+    clearTimeout(nudged)
+    for(const wait of waits)wait.done(null)
+    accounts.close()
+  })
   return server
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

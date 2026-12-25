@@ -929,3 +929,60 @@ test('logins survive a restart, ended and expired ones do not',async t=>{
   assert.equal(last.devices.length,1)
   assert.equal(last.alert,undefined)
 })
+
+test('open pages are told about changes at once and refused ones stop waiting',async t=>{
+  const server=createServer()
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const url='http://127.0.0.1:'+server.address().port+'/account'
+  const post=(data,who,signal)=>fetch(url,{method:'POST',signal,headers:{cookie:who?.cookie||'','content-type':'application/json'},body:JSON.stringify(data)})
+  const act=async(data,who)=>{
+    const response=await post({viewer:who.id,...data},who)
+    assert.equal(response.status,200,JSON.stringify(data))
+    return response.json()
+  }
+  async function register(login){
+    const response=await post({op:'register',login,nick:login,pass:'test-waiting-password'})
+    return {cookie:response.headers.get('set-cookie').split(';')[0],id:(await response.json()).me.id}
+  }
+  const owner=await register('wait-owner'),guest=await register('wait-guest')
+  const {selected:space,spaces}=await act({op:'create',label:'等待'},owner)
+  await act({op:'accept',invite:spaces[0].invite},guest)
+  const version=async who=>(await act({op:'wait',space},who)).version
+  // Resolves with the answer and how long it took, or null while the page is still waiting
+  const follow=async(who,known)=>{
+    let answer=null
+    const started=Date.now(),request=post({op:'wait',viewer:who.id,space,known},who).then(async response=>
+      answer={status:response.status,took:Date.now()-started,...(response.status===200&&await response.json())})
+    await new Promise(done=>setTimeout(done,150))
+    return {request,get answer(){return answer}}
+  }
+  assert.equal((await post({op:'wait',viewer:owner.id})).status,401)
+  assert.equal((await post({op:'wait',viewer:owner.id},guest)).status,401)
+  let known=await version(guest)
+  assert.equal(await version(guest),known)
+  let page=await follow(guest,known)
+  assert.equal(page.answer,null,'nothing changed, so the page keeps waiting')
+  await act({op:'channel',space,category:'新分类',label:'新频道'},owner)
+  let answer=await page.request
+  assert.equal(answer.status,200)
+  assert.notEqual(answer.version,known)
+  assert.ok(answer.took<1500,'a new channel is announced at once')
+  known=await version(guest)
+  page=await follow(guest,known)
+  await act({op:'friends',action:'request',handle:'wait-guest'},owner)
+  answer=await page.request
+  assert.ok(answer.status===200&&answer.took<1500,'a friend request is announced at once')
+  known=await version(guest)
+  const older=await Promise.all(Array.from({length:4},()=>follow(guest,known)))
+  page=await follow(guest,known)
+  await Promise.any(older.map(entry=>entry.request))
+  assert.equal(older.filter(entry=>entry.answer?.status===204).length,1,'one device holds at most four requests')
+  await act({op:'kick',space,target:guest.id},owner)
+  assert.equal((await page.request).status,200)
+  const refused=await version(guest)
+  page=await follow(guest,refused)
+  assert.equal(page.answer,null,'a refused space does not answer in a loop')
+  await act({op:'logout'},guest)
+  assert.equal((await page.request).status,401)
+})

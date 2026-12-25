@@ -2,7 +2,7 @@
 // Network first: online visits always get the current files; the cache is only a fallback.
 // Calls, chat and uploads are POST requests and never pass through here.
 const CACHE_PREFIX='echo-shell-'
-const CACHE=CACHE_PREFIX+'v37'
+const CACHE=CACHE_PREFIX+'v38'
 const SHELL=['/','/css/style.css',...['account','security','channels','community','dashboard','discovery','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','web','main'].map(name=>'/js/'+name+'.js'),
   '/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png']
 

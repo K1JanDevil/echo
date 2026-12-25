@@ -71,7 +71,13 @@ async function refreshRoster(){
   try{
     const res=await poll({op:'roster',space:space.id,viewer},{signal:AbortSignal.timeout(6000)})
     if(!res.ok){
-      if(res.status===403&&space===activeSpace()&&seq===rosterRequest)closeUnauthorizedAudit(null)
+      if(res.status!==403||space!==activeSpace()||seq!==rosterRequest)return
+      closeUnauthorizedAudit(null)
+      const state=await post('/account',{op:'state'},{signal:AbortSignal.timeout(6000)})
+      const next=state.ok?await state.json():null
+      if(next?.me?.id!==viewer||space!==activeSpace()||next.spaces.some(v=>v.id===space.id))return
+      accountState=next
+      if(!current)dashboard('你已不在「'+space.label+'」中')
       return
     }
     const {channels,role,announcement,badges,people}=await res.json()
@@ -139,5 +145,5 @@ async function refreshRoster(){
     }
   }catch{/* Keep the last roster until the next refresh. */}
 }
-setInterval(refreshRoster,3000)
+setInterval(()=>{if(!followed.live)refreshRoster()},3000)
 window.addEventListener('focus',refreshRoster)

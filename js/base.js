@@ -34,6 +34,46 @@ async function poll(data,options){
   if(response.ok&&version)polled.set(data.op,{key,version,text:await response.clone().text()})
   return response
 }
+// The visible page keeps one request open and the server answers it when something changed.
+// Hidden pages and failed connections fall back to refreshing on a timer.
+const followed={live:false,busy:false,retry:0}
+function followChanges(){
+  const viewer=accountState.me?.id,space=activeSpace()?.id
+  if(followed.busy){
+    if(document.hidden||viewer!==followed.viewer||space!==followed.space)followed.stop.abort()
+    return
+  }
+  if(!viewer||document.hidden||Date.now()<followed.retry)return
+  Object.assign(followed,{busy:true,viewer,space,stop:new AbortController()})
+  // Browsers allow six connections per site, so only one of several open pages holds this one
+  const run=lock=>{
+    if(lock)return follow(viewer,space)
+    followed.retry=Date.now()+5000
+    followed.busy=false
+  }
+  if(navigator.locks)navigator.locks.request('echo-follow',{ifAvailable:true},run).catch(()=>{followed.busy=false})
+  else run(true)
+}
+async function follow(viewer,space){
+  const {signal}=followed.stop
+  let known
+  try{
+    while(!signal.aborted){
+      const limit=setTimeout(()=>followed.stop.abort(),30000)
+      const response=await post('/account',{op:'wait',viewer,space,known},{signal}).finally(()=>clearTimeout(limit))
+      if(!response.ok)throw Error()
+      if(response.status===200)known=(await response.json()).version
+      followed.live=true
+      await Promise.all([refreshRoster(),refreshFriends(true)])
+      // A busy channel changes many times a second; one refresh covers them all
+      await new Promise(done=>setTimeout(done,400))
+    }
+  }catch{
+    if(!signal.aborted)followed.retry=Date.now()+5000
+  }finally{followed.live=followed.busy=false}
+}
+setInterval(followChanges,1000)
+document.addEventListener('visibilitychange',followChanges)
 let current=null, mode=0
 matchMedia('(max-width:800px)').addEventListener('change',event=>{
   if(!event.matches&&mode===0)main.classList.remove('open')
