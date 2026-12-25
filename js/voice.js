@@ -47,9 +47,14 @@ function setVoiceTight(s,p,tight){
 }
 function adaptVoiceRate(s,p,{loss,capacity}){
   if(sound.bitrate!=='auto')return
-  const tight=loss>=.055||capacity<250000||s.screen&&p.subscribed&&(p.shareLevel>=2||!!p.shareShrunk)
+  // Loss is reported every few seconds, so count reports and keep the last verdict in between
+  if(loss!==undefined)p.voiceLossy=loss>=.055?(p.voiceLossy||0)+1:0
+  const tight=p.voiceLossy>=(p.voiceTight?1:2)||capacity<250000||s.screen&&p.subscribed&&(p.shareLevel>=2||!!p.shareShrunk)
   p.voiceTrend=tight===!!p.voiceTight?0:(p.voiceTrend||0)+1
   if(p.voiceTrend>=(tight?2:6))setVoiceTight(s,p,tight)
+}
+function refreshVoiceRates(s){
+  for(const p of s.peers.values())queue(p,()=>applyVoiceRate(s,p))
 }
 async function applyVoiceRate(s,p){
   if(current!==s||!p.sender||p.pc.signalingState!=='stable')return

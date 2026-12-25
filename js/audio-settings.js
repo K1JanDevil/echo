@@ -307,7 +307,7 @@ async function audioSettings(){
       if(s!==current||s.recovering||!dlg.open||!form.isConnected)throw Error()
       sound=next
       if(replacement){installMic(s,replacement);replacement=null}
-      else if(previous.bitrate!==next.bitrate)for(const p of s.peers.values())queue(p,()=>applyVoiceRate(s,p))
+      else if(previous.bitrate!==next.bitrate)refreshVoiceRates(s)
       if(previous.ptt&&!next.ptt||previous.gate&&!next.gate)s.muted=true
       syncMic(s)
       try{localStorage.setItem('echo.audio',JSON.stringify(sound))}catch{}

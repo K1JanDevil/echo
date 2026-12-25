@@ -216,9 +216,9 @@ function receive(s,event){
     if(!navigator.mediaDevices?.getUserMedia)notice(s,'麦克风需要 HTTPS 或本机 localhost 地址')
   }
   if(type==='ice'&&Array.isArray(event.iceServers))renewRelay(s,event.iceServers)
-  if(type==='joined'){peer(s,user,true);render()}
+  if(type==='joined'){peer(s,user,true);refreshVoiceRates(s);render()}
   const p=s.peers.get(id)
-  if(type==='left'&&p){if(s.watching===id)endWatch(s);drop(p);s.peers.delete(id);render()}
+  if(type==='left'&&p){if(s.watching===id)endWatch(s);drop(p);s.peers.delete(id);refreshVoiceRates(s);render()}
   if(type==='silence'){
     if(id===s.id){
       s.silenced=event.silenced

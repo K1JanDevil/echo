@@ -25,6 +25,8 @@ body.dark{
   --shadow:0 1px 2px #0005,0 6px 20px #0004;
   --shadow-lg:0 1px 3px #0006,0 24px 56px #0007
 }
+/* The page scrollbar takes its colours from the root element */
+:root:has(body.dark){color-scheme:dark}
 
 /* ---------- Base ---------- */
 *{box-sizing:border-box}
@@ -136,7 +138,7 @@ section #notice:not(:empty){margin-bottom:10px}
 .inviteTile svg{width:34px;height:34px;color:var(--accent);margin-bottom:4px}
 .inviteTile b{font-size:15px;color:var(--ink)}
 .inviteTile:active{transform:none}
-.controls{justify-content:center;padding:12px 0 16px;gap:10px;flex:none}
+.controls{justify-content:center;padding:12px 0 16px;flex:none}
 .controls button{border-radius:16px;width:58px;height:48px;padding:0;background:var(--surface-2)}
 .controls button:hover{background:var(--hover)}
 .controls .off,.controls .off:hover{background:var(--danger-soft);color:var(--danger-ink)}
@@ -163,6 +165,7 @@ section #notice:not(:empty){margin-bottom:10px}
 .liveInfo button:hover{background:#ffffff22}
 .liveCard .localPreview,.liveCard .watch:has(video){padding:0;background:#07090d;overflow:hidden;border-radius:12px;position:relative;width:clamp(140px,23vw,330px);max-width:49%;aspect-ratio:16/9}
 .shares video{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.liveCard .watch:has(video){max-width:none}
 .watch:has(video) span{position:absolute;bottom:4px;left:6px;background:#000a;border-radius:8px;font-size:12px;padding:4px 6px;max-width:95%}
 .liveCard .watch{max-width:78%;overflow:hidden}
 .liveCard .watch span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
@@ -178,11 +181,11 @@ dialog .line small{overflow-wrap:anywhere;min-width:0}
 dialog .line button{flex-shrink:0}
 #panel input{margin:10px 0}
 dialog.viewer{width:min(1000px,95vw);padding:14px}
-.stage{position:relative;overflow:hidden;border-radius:12px;background:#07090d;touch-action:pan-y}
+.stage{position:relative;margin-top:10px;overflow:hidden;border-radius:12px;background:#07090d;touch-action:pan-y}
 .stage.zoomed{touch-action:none;cursor:grab}
 .stage.zoomed:active{cursor:grabbing}
-.viewer video{display:block;width:100%;max-height:72dvh;background:#07090d;aspect-ratio:16/9;transform-origin:0 0}
-.stage:fullscreen{border-radius:0}
+.viewer video{display:block;width:100%;max-height:max(140px,min(72dvh,90dvh - 200px));background:#07090d;aspect-ratio:16/9;transform-origin:0 0}
+.stage:fullscreen{border-radius:0;margin:0}
 .stage:fullscreen video{height:100%;max-height:none;aspect-ratio:auto}
 .pausedShare{position:absolute;top:12px;left:12px;padding:5px 12px;border-radius:999px;background:#000b;color:#fff;font-size:13px;pointer-events:none}
 .zoomTools{display:inline-flex;gap:4px}
@@ -257,7 +260,7 @@ button.quote{display:block;max-width:100%;text-align:left;white-space:normal}
 .photoTools,.storagePaging{flex-wrap:wrap;gap:6px}
 .photoTools button,.photoTools a{white-space:nowrap}
 .storagePanel{width:min(540px,94vw)}
-.storageFilters{display:flex;gap:10px;flex-wrap:wrap}
+.storageFilters{display:flex;margin-top:12px;gap:10px;flex-wrap:wrap}
 .storageFilters label{flex:1 1 140px;min-width:0}
 .storageFilters select{width:100%}
 .storageFiles{overflow:auto;max-height:40dvh;margin:8px 0}
@@ -358,7 +361,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .lobby .primary{width:100%;margin-top:4px}
 .entry,.actions,.member{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:10px 0 0}
 .entry span{margin-right:auto;color:var(--sub);font-size:13px}
-.entry button,.actions button,.temporary{color:var(--accent-ink);font-weight:600}
+.entry button,.actions button{color:var(--accent-ink);font-weight:600}
 .desk{padding:28px;width:100%;overflow-wrap:anywhere}
 .dashboard .desk{display:flex;padding:0;min-width:0}
 .desk h2{font-size:22px;margin:0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -481,6 +484,7 @@ aside .channelNotify span{display:none}
 .listeners{margin:0 0 8px 22px;border-left:1px solid var(--line);padding-left:12px;color:var(--sub);font-size:12px}
 .listeners div{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:4px 0}
 .listeners svg{height:14px;width:14px;flex:none}
+.listeners svg+span{max-width:calc(100% - 21px)}
 .listeners span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .listeners small{color:var(--danger-ink)}
 .bulletin .line{gap:4px;flex-wrap:wrap}
@@ -561,7 +565,8 @@ body.reduce *,body.reduce *::after{animation:none!important;transition:none!impo
 }
 @media(max-width:650px){
   .liveCard{gap:8px;padding:8px;max-width:100%}
-  .liveCard .localPreview,.liveCard .watch:has(video){width:44%;max-height:120px}
+  .liveCard .localPreview{width:44%;max-height:120px}
+  .liveCard .watch:has(video){width:44vw;max-height:120px}
   .liveInfo b{font-size:13px}
   .liveInfo button{padding:5px 6px}
   .liveCard .watch{max-width:72%}

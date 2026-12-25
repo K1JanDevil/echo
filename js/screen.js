@@ -248,7 +248,7 @@ async function syncShareSender(s,p){
     if(p.mediaSender)await p.mediaSender.replaceTrack(track&&track===s.screen&&s.screenAudio||null)
     p.viewing=p.subscribed&&!!s.screen
     p.appliedScreenQuality=null
-    p.shareWarmWait=p.shareWarmAgain=0
+    p.shareWarmWait=p.shareWarmAgain=p.shareCalm=p.shareCalmWait=0
     if(track)warmShare(s,p,performance.now(),3000)
     if(track)await applyScreenQuality(s,p)
   }catch{
@@ -307,6 +307,8 @@ async function adjustShare(s,options){
     for(const p of s.peers.values())if(p.videoSender){
       p.shareLevel=p.shareBad=p.shareGood=0
       p.shareContent=p.shareBurst=null
+      p.shareCalm=p.shareCalmWait=0
+      warmShare(s,p,performance.now(),1500)
       if(p.subscribed)queue(p,()=>applyScreenQuality(s,p))
     }
     notice(s,'')

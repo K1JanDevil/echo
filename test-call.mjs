@@ -292,6 +292,20 @@ async function testCall(){
     for(let i=0;i<4;i++)detectScreenCongestion(s,p,stats,3500+250*i)
     return p.shareContent.cap===undefined
   })()`))
+  assert.deepEqual(await a(`(async()=>{
+    const s=current,p=[...s.peers.values()][0],rates=[],chosen=sound.bitrate
+    sound.bitrate='auto'
+    for(const extra of [3,0]){
+      for(let i=0;i<3;i++)if(extra)s.peers.set('extra'+i,{work:Promise.resolve(),pc:{}});else s.peers.delete('extra'+i)
+      refreshVoiceRates(s)
+      await p.work
+      rates.push(p.sender.getParameters().encodings[0].maxBitrate)
+    }
+    sound.bitrate=chosen
+    refreshVoiceRates(s)
+    await p.work
+    return rates
+  })()`),[48000,64000],'voice rate follows the room size')
   assert.ok(await a(`(()=>{
     const track={},peers=new Map(),s={screen:track,captureHeight:720,captureFps:30,captureMode:'motion',peers}
     const p={pc:{signalingState:'have-local-offer'},voiceTight:true}
@@ -519,7 +533,9 @@ async function testCall(){
   await wait(()=>a("[...current.peers.values()][0].sender.getParameters().encodings[0].maxBitrate===64000"),'back to automatic bitrate')
   assert.ok(await a(`(()=>{
     const s={peers:new Map()},p={work:Promise.resolve(),pc:{}}
-    for(let i=0;i<2;i++)adaptVoiceRate(s,p,{loss:.1})
+    for(const loss of [.1,undefined,undefined,undefined])adaptVoiceRate(s,p,{loss,capacity:900000})
+    if(p.voiceTight)return false
+    for(const loss of [.1,undefined])adaptVoiceRate(s,p,{loss,capacity:900000})
     if(!p.voiceTight||voiceRate(s,p)!==32000)return false
     for(let i=0;i<6;i++)adaptVoiceRate(s,p,{loss:0,capacity:900000})
     return !p.voiceTight&&voiceRate(s,p)===64000
