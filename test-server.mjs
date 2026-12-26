@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {loginGuard} from './login-guard.mjs'
+import {directory} from './directory.mjs'
 import {DatabaseSync} from 'node:sqlite'
 
 test('space discovery publishes only opted-in spaces and joins by current listing',async t=>{
@@ -1256,4 +1257,69 @@ test('desktop logins last 30 days and renew with use',async t=>{
   assert.ok(Number.isNaN((await call({op:'state'},edge,web.cookie)).age),'a browser login still ends after a day')
   await age(-1)
   assert.equal((await call({op:'state'},desktop,app.cookie)).body.me,null,'an unused login does end')
+})
+
+test('unread numbers always match a full recount',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'echo-unread-')),file=join(dir,'test.sqlite')
+  const open=()=>directory(file,false,undefined,undefined,undefined,{list:()=>[]})
+  let book=open()
+  const db=new DatabaseSync(file)
+  t.after(()=>{book.close();db.close();unlinkSync(file);rmdirSync(dir)})
+  const people=[]
+  const ask=async(person,data)=>{
+    const res={setHeader:(name,value)=>{if(name==='Set-Cookie')person.cookie=value.split(';')[0]}}
+    return book.api({headers:{cookie:person.cookie},socket:{localPort:1,remoteAddress:'127.0.0.1'}},res,{viewer:person.id,...data})
+  }
+  for(const login of ['anna','bert','cleo']){
+    const person={login};people.push(person)
+    person.id=(await ask(person,{op:'register',login,nick:login,pass:'password-1'})).me.id
+  }
+  const [anna,bert]=people
+  const made=await ask(anna,{op:'create',label:'Test'}),space=made.selected,channel=made.spaces[0].channels[0].id
+  for(const person of people.slice(1))await ask(person,{op:'accept',invite:made.spaces[0].invite})
+  await ask(anna,{op:'friends',action:'request',handle:'bert'})
+  await ask(bert,{op:'friends',action:'approve',target:anna.id})
+  const pair=[anna.id,bert.id].sort().join(':')
+  const recount=person=>{
+    const through=db.prepare('SELECT through FROM channel_reads WHERE channel=? AND account=?').get(channel,person.id)?.through||0
+    const marked=db.prepare('SELECT marked FROM channel_unread_marks WHERE channel=? AND account=?').get(channel,person.id)?.marked??null
+    const rows=db.prepare('SELECT id,extras FROM messages WHERE channel=? AND id>? ORDER BY id').all(channel,through)
+      .map(row=>({id:row.id,...JSON.parse(row.extras)})).filter(m=>!m.removed&&(m.author!==person.id||m.id===marked))
+    return {unread:rows.length,firstUnread:rows[0]?.id??null,mentions:rows.filter(m=>m.mentions?.includes(person.login)).length}
+  }
+  const recountPrivate=(person,other)=>{
+    const marked=db.prepare('SELECT marked FROM private_unread_marks WHERE pair=? AND account=?').get(pair,person.id)?.marked??null
+    return db.prepare('SELECT id,sender,unread,extras FROM private_messages WHERE pair=?').all(pair)
+      .filter(m=>(m.sender===other.id&&m.unread||m.id===marked)&&!JSON.parse(m.extras).removed).length
+  }
+  let seed=7
+  const pick=n=>(seed=(seed*48271)%2147483647)%n,sent=[],told=[]
+  const quietly=async run=>{try{await run()}catch(e){if(!e.status)throw e}}
+  for(let step=0;step<500;step++){
+    const person=people[pick(3)],friend=people[pick(2)],other=friend===anna?bert:anna
+    const mid=sent[pick(sent.length||1)],note=told[pick(told.length||1)]
+    const action=pick(14)
+    if(action<4)sent.push(book.record(channel,person.login,['hi','@bert hello','@cleo @anna'][pick(3)],person.id).mid)
+    else if(action===4&&mid)await quietly(()=>book.change('channel_msg',channel,person.id,{mid,operation:'remove'}))
+    else if(action===5&&mid)await quietly(()=>book.change('channel_msg',channel,person.id,{mid,operation:'edit',text:'@anna edited'}))
+    else if(action===6&&mid)book.markRead(channel,person.id,mid,db.prepare('SELECT readVersion v FROM channel_unread_marks WHERE channel=? AND account=?').get(channel,person.id)?.v||0)
+    else if(action===7&&mid)await quietly(()=>book.markChannelUnread(channel,person.id,mid))
+    else if(action===8&&!pick(3))await ask(person,{op:'channelReadAll',channel})
+    else if(action<11){
+      const page=await ask(friend,{op:'friends',action:'send',target:other.id,text:'note'})
+      told.push(page.messages.at(-1).mid)
+    }
+    else if(action===11&&note)await quietly(()=>ask(friend,{op:'friends',action:'markUnread',target:other.id,mid:note}))
+    else if(action===12&&note)await quietly(()=>ask(friend,{op:'friends',action:'change',target:other.id,mid:note,operation:'remove'}))
+    else if(action===13&&!pick(3))await ask(friend,{op:'friends',action:'markAllRead',target:other.id})
+    if(step===250){book.close();book=open()}
+    for(const reader of people){
+      const {unread,firstUnread,mentions}=(await ask(reader,{op:'roster',space})).channels[0]
+      assert.deepEqual({unread,firstUnread,mentions},recount(reader),'channel, step '+step+' action '+action)
+    }
+    for(const [reader,writer] of [[anna,bert],[bert,anna]])
+      assert.equal((await ask(reader,{op:'friends'})).contacts[0].unread,recountPrivate(reader,writer),'private, step '+step+' action '+action)
+  }
+  const count=(table,flag)=>db.prepare(`SELECT count(*) n FROM ${table} WHERE json_extract(extras,?)=1`).get('$.'+flag).n
+  assert.ok(sent.length>50&&told.length>30&&count('messages','removed')>5&&count('messages','edited')>5&&count('private_messages','removed')>5)
 })

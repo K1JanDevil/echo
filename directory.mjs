@@ -145,11 +145,19 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   const get=(sql,...args)=>statement(sql).get(...args)
   const all=(sql,...args)=>statement(sql).all(...args)
   const run=(sql,...args)=>statement(sql).run(...args)
+  // Every query on its own locks the database file. Lists made of dozens of small queries lock it once.
+  function together(read){
+    if(db.isTransaction)return read()
+    db.exec('BEGIN')
+    try{return read()}
+    finally{db.exec('COMMIT')}
+  }
   for(const table of ['messages','private_messages']){
     if(!all(`PRAGMA table_info(${table})`).some(c=>c.name==='extras'))db.exec(`ALTER TABLE ${table} ADD COLUMN extras TEXT`)
   }
   db.exec('CREATE INDEX IF NOT EXISTS channel_history ON messages(channel,id)')
   db.exec("CREATE INDEX IF NOT EXISTS channel_pins ON messages(channel,id) WHERE json_extract(extras,'$.pinned')=1")
+  db.exec('CREATE INDEX IF NOT EXISTS private_unread ON private_messages(pair,sender,id) WHERE unread=1')
   const threadVersions=new Map()
   if(!get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='channel_reads'")){
     db.exec(`BEGIN IMMEDIATE;
@@ -393,6 +401,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
           version:threadVersions.get(pair)||''}
       }
     }
+    return together(()=>contactList(id))
+  }
+  function contactList(id){
     const contacts=all('SELECT * FROM links WHERE (sender=? OR recipient=?) AND NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pair=links.pair)',id,id).map(link=>{
       const outgoing=id===link.sender
       const other=outgoing?link.recipient:link.sender
@@ -535,7 +546,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   }
   // Admins cannot undo a decision made by the owner
   const canUnban=(space,rank,actor)=>rank==='owner'||rank==='admin'&&role(space,actor)!=='owner'
-  function info(id){
+  const info=id=>together(()=>{
     const spaces=all('SELECT s.id,s.label,m.role FROM spaces s JOIN members m ON s.id=m.space WHERE m.account=? ORDER BY m.rowid',id)
     for(const space of spaces){
       if(space.role!=='member'){
@@ -551,7 +562,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       space.people=members(space.id).people
     }
     return {me:profile(id),spaces,discoveryTopics}
-  }
+  })
   function discover(data,id){
     if(data.recommended===true){
       const listings=all(`WITH public_spaces AS (
@@ -690,19 +701,39 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     return {through,capacity:capacity(key),silenced:silenced(key,id),name:me.nick,color:me.color,photo:me.photo,title:row.label,
       history:messages,hasMore,pinCount:pinCount(key),counts:unreadCounts(me.login,key,through,id),account:id,space:row.space}
   }
+  // Open pages ask for these numbers after every change, so only messages newer than the last answer are counted.
+  // Starting over is needed when the reading position moves or an older message is edited or withdrawn.
+  const counted=new Map(),channelEdits=new Map()
   function unreadCounts(login,key,through,id){
-    const mark=unreadMark('channel',key,id)
-    const counts=get(`SELECT count(*) AS unread,min(id) AS firstUnread,
+    const mark=unreadMark('channel',key,id),edits=channelEdits.get(key)||0,slot=key+':'+id
+    const {last}=get('SELECT max(id) AS last FROM messages WHERE channel=?',key)
+    let entry=counted.get(slot)
+    if(!entry||entry.through!==through||entry.marked!==mark.marked||entry.edits!==edits||entry.last>last){
+      if(counted.size>=20000)counted.clear()
+      counted.set(slot,entry={through,marked:mark.marked,edits,last:through,unread:0,firstUnread:null,mentions:0})
+    }
+    if(last>entry.last){
+      const added=countUnread(login,key,entry.last,id,mark.marked)
+      entry.unread+=added.unread
+      entry.mentions+=added.mentions
+      entry.firstUnread??=added.firstUnread
+      entry.last=last
+    }
+    const {unread,firstUnread,mentions}=entry
+    return {unread,firstUnread,mentions,...mark}
+  }
+  function countUnread(login,key,after,id,marked){
+    return get(`SELECT count(*) AS unread,min(id) AS firstUnread,
       count(CASE WHEN EXISTS (SELECT 1 FROM json_each(extras,'$.mentions') WHERE value=?) THEN 1 END) AS mentions
       FROM messages WHERE channel=? AND id>? AND (json_extract(extras,'$.author') IS NOT ? OR id=?)
-      AND json_extract(extras,'$.removed') IS NOT 1`,login,key,through,id,mark.marked)
-    return {...counts,...mark}
+      AND json_extract(extras,'$.removed') IS NOT 1`,login,key,after,id,marked)
   }
   function privateUnread(pair,id,sender){
     const mark=unreadMark('pair',pair,id)
-    const counts=get(`SELECT count(*) AS unread,min(id) AS firstUnread FROM private_messages
-      WHERE pair=? AND ((sender=? AND unread=1) OR id=?) AND json_extract(extras,'$.removed') IS NOT 1`,
-      pair,sender,mark.marked)
+    const counts=get(`SELECT count(*) AS unread,min(id) AS firstUnread FROM (
+        SELECT id,extras FROM private_messages WHERE pair=? AND sender=? AND unread=1
+        UNION SELECT id,extras FROM private_messages WHERE pair=? AND id=?)
+      WHERE json_extract(extras,'$.removed') IS NOT 1`,pair,sender,pair,mark.marked)
     return {...counts,...mark}
   }
   function unreadInbox(id,device){
@@ -863,6 +894,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       const patch={text,...meta}
       if(!dm)patch.pinCount=pinCount(key)
       db.exec('COMMIT')
+      if(!dm)channelEdits.set(key,(channelEdits.get(key)||0)+1)
       return patch
     }catch(e){db.exec('ROLLBACK');throw e}
   }
@@ -1158,9 +1190,11 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(op==='roster'){
       const sid=field(data.space,24),rank=role(sid,id)
       check(data.viewer===id&&rank,'无法查看频道',403)
-      const {people,tag}=members(sid)
-      // Pages that already hold this member list do not download all its photos again
-      return {role:rank,...community(sid,rank,id),peopleTag:tag,...(data.peopleTag!==tag&&data.people!==false&&{people})}
+      return together(()=>{
+        const {people,tag}=members(sid)
+        // Pages that already hold this member list do not download all its photos again
+        return {role:rank,...community(sid,rank,id),peopleTag:tag,...(data.peopleTag!==tag&&data.people!==false&&{people})}
+      })
     }
     if(op==='channelNotification'){
       const channel=field(data.channel,24),mode=data.mode
@@ -1177,7 +1211,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     if(op==='unreadInbox'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
-      return unreadInbox(id,active.device)
+      return together(()=>unreadInbox(id,active.device))
     }
     if(op==='inboxReadAll'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
