@@ -60,6 +60,7 @@ partial class Echo : Form {
   readonly Floating overlay=new Floating();
   readonly Timer release=new Timer{Interval=40};
   readonly bool test;
+  string openedLink="";
   const string DefaultServer="https://echo.createdreambr.com/";
   static readonly string ServerFile=Path.Combine(Data,"server.txt");
   readonly Timer retry=new Timer{Interval=5000};
@@ -373,6 +374,7 @@ partial class Echo : Form {
         e.Handled=true;
         Uri link;
         if(!e.IsUserInitiated||!Uri.TryCreate(e.Uri,UriKind.Absolute,out link)||link.Scheme!="https"&&link.Scheme!="http")return;
+        if(test){openedLink=link.AbsoluteUri;return;}
         try{Process.Start(new ProcessStartInfo(link.AbsoluteUri){UseShellExecute=true});}
         catch(Exception x){Log("Open link: "+x.Message);}
       };
@@ -431,6 +433,12 @@ partial class Echo : Form {
     Log("PASS: key validation, persistence, simulated conflict rollback, defaults");
     await web.CoreWebView2.ExecuteScriptAsync("document.querySelector('.lobby').nickname.value='EchoTest';document.querySelector('.lobby').requestSubmit()");
     await Wait("!!current?.key");
+    await web.CoreWebView2.ExecuteScriptAsync("window.open('https://example.com/unasked')");
+    foreach(var address in new[]{"file:///C:/Windows/","https://example.com/a?b=1"})
+      await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate","{\"userGesture\":true,\"expression\":\"{const box=document.createElement('div');box.innerHTML='<a target=_blank rel=noopener onclick=\\\"return openLink(this)\\\" href=\\\""+address+"\\\">x</a>';document.body.append(box);box.firstChild.click();box.remove()}\"}");
+    for(int i=0;i<20&&openedLink=="";i++)await Task.Delay(150);
+    if(openedLink!="https://example.com/a?b=1")throw new Exception("link: "+openedLink);
+    Log("PASS: only clicked web links open in the browser");
     Command("deaf");await Wait("current.deaf===true");
     for(int i=0;i<20&&state!="已关闭收听";i++)await Task.Delay(150);
     if(state!="已关闭收听")throw new Exception("status bridge: "+state);
