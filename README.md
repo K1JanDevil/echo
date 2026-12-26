@@ -1,6 +1,6 @@
 # Echo 网页语音
 
-**[下载 Echo v0.15.2（Windows x64 安装包）](https://github.com/K1JanDevil/echo/releases/download/v0.15.2/Echo-Setup-0.15.2-x64.exe)**
+**[下载 Echo v0.15.3（Windows x64 安装包）](https://github.com/K1JanDevil/echo/releases/download/v0.15.3/Echo-Setup-0.15.3-x64.exe)**
 
 [现有功能总结与本轮主页、插件、通话升级](docs/echo-upgrade.md)
 
