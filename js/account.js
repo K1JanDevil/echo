@@ -74,7 +74,7 @@ async function home(){
   if(main.classList.contains('discovery'))return discoveryLobby()
   if(accountState.me&&inviteId(location.hash))accountEntry()
   else if(accountState.me){
-    dashboard()
+    dashboard('',!invitation())
     if(invitation())editor('accept')
   }
 }

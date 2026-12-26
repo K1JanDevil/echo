@@ -164,5 +164,6 @@ function setDeaf(value){
     if(p.mediaTrack)p.mediaTrack.enabled=!value&&!p.user.silenced
   }
   s.updateShareAudio?.()
+  if(s.musicListening)playChannelMusic(s)
   syncMic(s)
 }

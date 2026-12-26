@@ -54,16 +54,30 @@ function channelList(space,room){
   }
   return result||'<p class="muted noChannels" role="status">没有匹配的频道或在线成员</p>'
 }
-function dashboard(message=''){
+function spaceNavigation(space,edit=true){
+  return `<div class="line sideTitle"><h3>我的服务器</h3>${edit?'<button class="push" onclick="editor(\'accept\')">加入</button><button onclick="editor(\'create\')">新建</button>':''}</div>
+    <div class="spaceList">${accountState.spaces.map(v=>`<button class="spaceItem${v===space?' on':''}" ${v===space?'aria-current="true"':''} onclick="openWorkspace('${v.id}')"><i>${esc([...v.label][0])}</i><span>${esc(v.label)}<small>${ranks[v.role]}</small></span></button>`).join('')}</div>`
+}
+function openWorkspace(id=''){
+  if(current){
+    if(id&&id===activeSpace()?.id&&current.channel)return
+    if(!confirm('现在离开通话并切换页面？'))return
+    leave(current,'',true)
+  }
+  if(dlg.open)dlg.close()
+  if(id)selected=id
+  dashboard('',!id)
+}
+function dashboard(message='',showHome=false){
   if(!accountState.me)return lobby(message)
-  const {me,spaces}=accountState,space=activeSpace()
+  const {me}=accountState,space=showHome?null:activeSpace()
   const invite=invitation()
   document.body.classList.add('home')
   main.className='dashboard'
   main.innerHTML=`<div class="desk"><div class="deskSide">
     <div class="brand line">${icon('logo')}Echo</div>
-    <div class="line sideTitle"><h3>我的服务器</h3><button class="push" onclick="editor('accept')">加入</button><button onclick="editor('create')">新建</button></div>
-    <div class="spaceList">${spaces.map(v=>`<button class="spaceItem${v===space?' on':''}" ${v===space?'aria-current="true"':''} onclick="selected='${v.id}';dashboard()"><i>${esc([...v.label][0])}</i><span>${esc(v.label)}<small>${ranks[v.role]}</small></span></button>`).join('')}</div>
+    <button class="workspaceHome${space?'':' on'}" ${space?'':'aria-current="page"'} onclick="openWorkspace()">主页</button>
+    ${spaceNavigation(space)}
     <button class="discoveryLink" onclick="discoveryLobby()">发现大厅</button>
     <button class="temporary" onclick="lobby()">${icon('sound')}临时房间</button>
     <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
@@ -73,13 +87,15 @@ function dashboard(message=''){
     ${space?`<div class="line deskHead"><h2>${esc(space.label)}</h2><button id="memberCount" onclick="editor('people')">成员 ${space.people.length}</button>
     <span class="push"></span>${space.invite?`<button onclick="editor('invite')">邀请</button><button onclick="editor('channel')">新建频道</button>`:''}
     ${space.role==='owner'?`<button onclick="editor('listing')">${space.listing?.published?'编辑大厅招募':'大厅招募'}</button>`:''}
+    ${space.role==='owner'?'<button onclick="spaceTools()">插件与机器人</button>':''}
     <button onclick="act({op:'state'})">刷新</button></div>`:''}
     <div id="notice" role="status"></div>
     ${invite?'<button class="primary" onclick="editor(\'accept\')">查看服务器邀请</button>':''}
-    ${space?`${channelFilter(space)}<div class="channelGroup channelTree">${channelList(space)}</div>`:`<div class="hero">${art}<h1>一起聊聊</h1><p>创建服务器，或用朋友的邀请加入</p><div class="line"><button class="primary" onclick="editor('create')">新建服务器</button><button onclick="editor('accept')">用邀请加入</button></div></div>`}
+    ${space?`${channelFilter(space)}<div class="channelGroup channelTree">${channelList(space)}</div>`:workspaceHome()}
   </div></div>`
   $('.deskSide .meActions').append(installButton)
   $('#notice').textContent=message
+  if(!space)loadRecommendations($('#homeRecommendations'))
   updateBadge()
 }
 async function act(data){
@@ -91,7 +107,7 @@ async function act(data){
     if(data.op==='accept')history.replaceState(null,'',location.pathname)
     dlg.close()
     if(authForm&&main.classList.contains('discovery')&&!invitation())return discoveryLobby()
-    dashboard(data.op==='spaceListing'?(data.published?'已在发现大厅展示':'已保存为私有设置'):'')
+    dashboard(data.op==='spaceListing'?(data.published?'已在发现大厅展示':'已保存为私有设置'):'',!!authForm&&!invitation())
     if(invitation()&&['login','register'].includes(data.op))editor('accept')
     if(data.op==='rotate')editor('invite')
     if(['role','kick','ban','unban'].includes(data.op))editor('people')

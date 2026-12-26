@@ -80,7 +80,7 @@ async function refreshRoster(){
       if(!current)dashboard('你已不在「'+space.label+'」中')
       return
     }
-    const {channels,role,announcement,badges,people}=await res.json()
+    const {channels,role,announcement,badges,people,music}=await res.json()
     if(channelDrag||seq!==rosterRequest||space!==activeSpace()||viewer!==accountState.me?.id)return
     if(role!==space.role){
       const state=await post('/account',{op:'state'},{signal:AbortSignal.timeout(6000)})
@@ -113,10 +113,10 @@ async function refreshRoster(){
     }
     const channelsChanged=JSON.stringify(space.channels)!==JSON.stringify(channels)
     const peopleChanged=JSON.stringify(space.people)!==JSON.stringify(people)
-    const infoChanged=JSON.stringify(space.announcement)!==JSON.stringify(announcement)||JSON.stringify(space.badges)!==JSON.stringify(badges)
+    const infoChanged=space.music!==music||JSON.stringify(space.announcement)!==JSON.stringify(announcement)||JSON.stringify(space.badges)!==JSON.stringify(badges)
     if(!channelsChanged&&!peopleChanged&&!infoChanged)return
     const oldLimit=space.channels.find(c=>c.id===current?.channel)?.capacity
-    Object.assign(space,{channels,announcement,badges,people})
+    Object.assign(space,{channels,announcement,badges,people,music})
     const count=$('#memberCount')
     if(count)count.textContent='成员 '+people.length
     closeUnauthorizedAudit(space)

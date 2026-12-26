@@ -262,7 +262,8 @@ function adaptSharePlayout(p,inbound,previous){
   const held=p.videoReceiver?.jitterBufferTarget||0
   // Leave enough playout time for a retransmission. Below 250 ms the browser usually manages,
   // so a motion share only gets a little more once missing packets have really frozen it.
-  const target=p.rtt>=250?(missing||froze)&&520:!p.shareDetail&&p.rtt!=null&&froze&&missing&&Math.min(360,Math.max(200,p.rtt+140))
+  const target=p.rtt>=250?(missing||froze)&&Math.min(520,Math.max(350,Math.ceil((p.rtt+120)/40)*40)):
+    !p.shareDetail&&p.rtt!=null&&froze&&missing&&Math.min(360,Math.max(200,p.rtt+140))
   if(target){
     p.sharePlayoutGood=0
     if(target>held)setSharePlayout(p,target)
@@ -664,7 +665,15 @@ function bindPreviews(s){
   if(preview)preview.srcObject=new MediaStream([s.screen])
   const p=s.peers.get(s.watching)
   if(mini&&p?.video)mini.srcObject=new MediaStream([p.video])
+  previewPlayback()
 }
+function previewPlayback(){
+  for(const video of main.querySelectorAll('.localPreview video,.watch video')){
+    if(document.hidden)video.pause()
+    else if(video.srcObject)video.play().catch(()=>{})
+  }
+}
+document.addEventListener('visibilitychange',previewPlayback)
 function playAudio(){
   const s=current
   s.blocked=false

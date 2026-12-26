@@ -359,7 +359,10 @@ function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=fal
       const badges=[...new Set(votes)].map(v=>'<span class="vote">'+esc(v)+' '+votes.filter(x=>x===v).length+'</span>').join('')
       const tags=(message.pinned?'<small class="msgTag">置顶</small>':'')+(mentionsMe(message)?'<small class="msgTag">@我</small>':'')
       const attachment=message.fileRemoved?'<div class="muted attachmentRemoved">附件已移除</div>':attachmentCard(message.file)
-      body=more+tags+quote+(message.call?`<span class="callNote">${message.sender===actor?'对方未接听':'未接来电'}</span>`:esc(message.body??message.text??''))+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+badges
+      const space=!target&&current?.channel&&!current.silenced?activeSpace():null
+      const music=space?.music&&space.role!=='member'&&/\.(mp3|wav)$/i.test(message.file?.filename||'')&&!message.fileRemoved
+        ?`<button type="button" class="musicAttachment" data-file="${esc(message.file.id)}" onclick="announceMusic(this.dataset.file)">在频道播放</button>`:''
+      body=more+tags+quote+(message.call?`<span class="callNote">${message.sender===actor?'对方未接听':'未接来电'}</span>`:esc(message.body??message.text??''))+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+music+badges
     }
     if(mid&&contextLinks)body+=`<button type="button" class="contextLink" data-context="${esc(mid)}">查看上下文</button>`
     const meta=target?'':`<div class="chatMeta"><b>${esc(message.name)}</b>${time}</div>`

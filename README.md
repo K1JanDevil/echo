@@ -2,6 +2,8 @@
 
 **[下载 Echo v0.15.2（Windows x64 安装包）](https://github.com/K1JanDevil/echo/releases/download/v0.15.2/Echo-Setup-0.15.2-x64.exe)**
 
+[现有功能总结与本轮主页、插件、通话升级](docs/echo-upgrade.md)
+
 ## 本机运行
 
 使用 Node.js 24 在项目目录运行 `node server.mjs`，浏览器打开 http://127.0.0.1:8787/ 。如果该端口已有旧进程，在 PowerShell 中先执行 `$env:PORT='8788'`，再启动并访问 http://127.0.0.1:8788/ 。不同端口的房间相互独立。按 Ctrl+C 停止当前服务。

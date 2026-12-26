@@ -7,7 +7,7 @@ import {gzipSync} from 'node:zlib'
 import {pathToFileURL} from 'node:url'
 
 const token=()=>randomBytes(18).toString('base64url')
-const scripts=['account','security','channels','community','dashboard','discovery','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','web','main']
+const scripts=['account','security','channels','community','dashboard','discovery','space-tools','friends','calls','base','settings','session','peers','screen','voice','mic','audio-settings','levels','room','chat','storage','inbox','web','main']
 const files=new Map([['/','index.html'],['/css/style.css','css/style.css'],['/sw.js','sw.js'],
   ...scripts.map(name=>['/js/'+name+'.js','js/'+name+'.js']),
   ['/manifest.webmanifest','manifest.webmanifest'],...['icon-192.png','icon-512.png','icon-maskable-512.png','apple-touch-icon.png'].map(name=>['/icons/'+name,'icons/'+name])])
@@ -67,7 +67,9 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
   },{
     push,pushDelay,
     attachmentRemoved(channel,mid,fileId){
-      const peers=rooms.get('channel:'+channel)?.members
+      const group=rooms.get('channel:'+channel)
+      if(group?.music?.id===fileId)clearMusic(group)
+      const peers=group?.members
       for(const member of peers?.values()||[])member.send({type:'attachmentRemoved',mid,fileId})
     },
     revoke(device){
@@ -101,6 +103,10 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
   // Open pages wait here and are answered as soon as something they show has changed
   const waits=new Set(),reading=new Set(['wait','roster','state','discover','audit','unreadInbox','storage'])
   let nudged=null
+  function clearMusic(group){
+    group.music=null
+    for(const member of group.members.values())member.send({type:'music',track:null})
+  }
   function nudge(){
     if(nudged||!waits.size)return
     nudged=setTimeout(()=>{
@@ -291,7 +297,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         res.setHeader('Content-Disposition','attachment')
         return end(200,bytes)
       }
-      const quiet=req.url==='/history'||req.url==='/event'&&data.type==='signal'||
+      const quiet=req.url==='/history'||req.url==='/bot'||req.url==='/event'&&data.type==='signal'||
         req.url==='/account'&&(reading.has(data.op)||data.op==='friends'&&!data.action)
       if(!quiet)res.once('finish',nudge)
       const auth=req.url==='/account'&&['login','register'].includes(data.op)
@@ -310,6 +316,14 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         attempts.set(address,limit)
         if(!changing&&(auth||(data.channel===undefined&&data.call===undefined))&&password&&(typeof data.password!=='string'||!timingSafeEqual(digest,hash(data.password))))return end(401,'服务器口令不正确')
       }
+      if(req.url==='/bot'){
+        try{
+          const result=accounts.botAction(req,data)
+          nudge()
+          res.setHeader('Content-Type','application/json')
+          return end(200,JSON.stringify(result))
+        }catch(error){return end(error.status||500,error.status?error.message:'机器人操作失败')}
+      }
       if(req.url==='/account'){
         try{
           if(data.op==='wait'){
@@ -320,6 +334,9 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
             return end(200,JSON.stringify({version}))
           }
           const state=await accounts.api(req,res,data)
+          if(data.op==='spaceTools'&&data.action==='config'&&!state.music){
+            for(const group of rooms.values())if(group.music&&[...group.members.values()].some(member=>member.space===data.space))clearMusic(group)
+          }
           if(data.op==='profile'&&state?.me)syncProfile(state.me)
           res.setHeader('Content-Type','application/json')
           const text=JSON.stringify(state)
@@ -381,7 +398,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         const renew=turnSecret?setInterval(()=>send({type:'ice',iceServers:credentials(id)}),turnTtl*750):undefined
         res.on('close',close)
         send({type:'welcome',key,id,title:channel?title:group.title,self:user,through:channel?.through,history:channel?.history,
-          hasMore:channel?.hasMore,pinCount:channel?.pinCount,counts:channel?.counts,iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
+          hasMore:channel?.hasMore,pinCount:channel?.pinCount,counts:channel?.counts,music:group.music,iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
         broadcast({type:'joined',user})
         const {log}=group
         function publish(text,reply,file,saved){
@@ -441,6 +458,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
             if(patch.removed&&item.fid)forget(item.fid)
             if(data.operation==='edit')patch={...patch,text:data.text.trim()}
           }
+          if(patch.removed&&member.group.music?.mid===mid)clearMusic(member.group)
           broadcast({type:'changed',mid,...patch})
           return end(204)
         }catch(e){return end(e.status||500,e.status?e.message:'修改失败')}
@@ -452,6 +470,12 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
       }else if(type==='chat'&&safe(text,500)){
         if(member.direct)return end(403)
         member.publish(text.trim(),data.reply)
+      }else if(type==='music'){
+        if(!member.device||member.device!==accounts.device(req))return end(403)
+        try{
+          member.group.music=accounts.musicAction(member,data.file)
+          broadcast({type,track:member.group.music})
+        }catch(error){return end(error.status||500,error.status?error.message:'无法播放音乐')}
       }else if(type==='signal'&&signal&&to!==user.id){
         peers.get(to)?.send({type,id:user.id,signal})
       }else return end(400)

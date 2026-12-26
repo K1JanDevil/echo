@@ -396,6 +396,26 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .deskMain .categoryRows:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .deskMain .channelItem{padding:8px;border-radius:16px;background:var(--surface-2)}
 .discoveryLink{justify-content:flex-start;gap:10px;font-weight:600;color:var(--accent-ink);margin:6px 0}
+.workspaceHome,.callWorkspaces>button{justify-content:flex-start;background:var(--surface);border:1px solid var(--line);font-weight:650;margin-bottom:12px}
+.workspaceHome.on{background:var(--accent-soft);color:var(--accent-ink)}
+.callWorkspaces{flex:none;border-bottom:1px solid var(--line);margin:0 0 8px;padding:0 4px 8px}
+.callWorkspaces summary{cursor:pointer;color:var(--sub);padding:5px 0}
+.callWorkspaces .spaceList{max-height:180px;overflow:auto}
+.callWorkspaces>button{margin:6px 0}
+.homeHero{position:relative;isolation:isolate;overflow:hidden;padding:clamp(18px,5vw,42px);border:1px solid var(--line);border-radius:18px;background:var(--surface-2)}
+.homeHero>svg{position:absolute;inset:0 0 0 auto;width:min(360px,55%);height:100%;z-index:-1;color:var(--hero-art);stroke-width:0}
+.homeHero h1{font-size:clamp(26px,5vw,40px);margin:0 0 12px}
+.homeHero .line{flex-wrap:wrap}
+.homeHero button:not(.primary){background:var(--surface);border:1px solid var(--line)}
+.recommendHeading{font-size:19px;margin:24px 0 12px}
+#spaceTools .toolForm{display:grid;gap:10px;margin:12px 0}
+#spaceTools .toolForm input[type=checkbox]{width:auto;margin-right:6px}
+.botRow{border-top:1px solid var(--line);padding:8px 0}
+.botRow small{display:block;color:var(--sub)}
+.musicLine{min-width:0;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:var(--surface-2);margin:4px 0 8px}
+.musicLine b{min-width:0;overflow-wrap:anywhere;font-size:13px}
+.musicLine button,.musicAttachment{border:1px solid var(--line);font-size:12px}
+#musicPanel audio{width:min(100%,320px);margin:0 0 8px}
 body.home main.discovery{margin-top:0}
 .discoveryPage{width:100%;min-width:0;padding:clamp(16px,4vw,34px)}
 .discoveryHeading{flex-wrap:wrap;margin-bottom:22px}

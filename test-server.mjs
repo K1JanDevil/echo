@@ -29,6 +29,8 @@ test('space discovery publishes only opted-in spaces and joins by current listin
   assert.equal((await post({...publish,published:false},owner.cookie)).status,200)
   assert.deepEqual(await find(),[])
   assert.equal((await post(publish,owner.cookie)).status,200)
+  assert.equal((await find({recommended:true},guest.cookie))[0].id,space)
+  assert.deepEqual(await find({recommended:true},owner.cookie),[])
   assert.deepEqual(await find(),[{id:space,label:'星图 Workshop',topic:'creative',description:'周末一起画星图',memberCount:1,joined:false}])
   assert.deepEqual(await find({topic:'gaming'}),[])
   assert.deepEqual(await find({query:'other space'}),[])
@@ -77,6 +79,75 @@ test('space discovery publishes only opted-in spaces and joins by current listin
   assert.deepEqual(await find(),[])
   assert.equal((await post(join,guest.cookie)).status,404)
   assert.equal((await post({op:'accept',invite},guest.cookie)).status,200)
+})
+
+test('owner-scoped bots and opt-in channel music',async t=>{
+  const server=createServer()
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  t.after(()=>{server.closeAllConnections();server.close()})
+  const base='http://127.0.0.1:'+server.address().port
+  const post=(path,data,cookie='',headers={})=>fetch(base+path,{method:'POST',
+    headers:{cookie,'content-type':'application/json',...headers},body:JSON.stringify(data)})
+  async function register(login){
+    const res=await post('/account',{op:'register',login,nick:login,pass:'tools-test-pass'})
+    assert.equal(res.status,200)
+    return {cookie:res.headers.get('set-cookie').split(';')[0],id:(await res.json()).me.id}
+  }
+  const owner=await register('tools-owner'),member=await register('tools-member')
+  const {spaces:[space]}=await (await post('/account',{op:'create',label:'Tool test'},owner.cookie)).json()
+  assert.equal((await post('/account',{op:'accept',invite:space.invite},member.cookie)).status,200)
+  const tools=(actor,data)=>post('/account',{op:'spaceTools',space:space.id,viewer:actor.id,...data},actor.cookie)
+  const config={action:'config',music:true,bots:true}
+  assert.equal((await tools(member,config)).status,403)
+  assert.equal((await tools(owner,{action:'create',label:'Test',scope:'announcement'})).status,403)
+  assert.equal((await tools(owner,config)).status,200)
+  const {secret,bots}=await (await tools(owner,{action:'create',label:'Test',scope:'announcement'})).json()
+  assert.ok(secret)
+  const state=await (await tools(owner,{})).json()
+  assert.equal(state.secret,undefined)
+  assert.deepEqual(state.bots,bots)
+  const bot=(data)=>post('/bot',data,'',{authorization:'Bearer '+secret})
+  assert.equal((await bot({op:'state'})).status,403)
+  assert.equal((await bot({op:'announcement',body:'测试公告'})).status,200)
+  assert.equal((await bot({op:'announcement',body:'太频繁'})).status,429)
+  assert.equal((await (await post('/account',{op:'state'},member.cookie)).json()).spaces[0].announcement.body,'测试公告')
+  assert.equal((await tools(owner,{action:'revoke',bot:bots[0].id})).status,200)
+  assert.equal((await bot({op:'announcement',body:'旧凭证'})).status,401)
+  const {secret:moderator}=await (await tools(owner,{action:'create',label:'Moderation',scope:'silence'})).json()
+  const channel=space.channels[0].id
+  const moderate=(target,key=channel)=>post('/bot',{op:'silence',target,channel:key,silenced:true},'',
+    {authorization:'Bearer '+moderator})
+  assert.equal((await moderate(owner.id)).status,403)
+  assert.equal((await moderate(member.id,space.id)).status,403)
+  assert.equal((await moderate(member.id)).status,200)
+  async function enter(actor,room=channel){
+    const res=await post('/join',{channel:room},actor.cookie)
+    assert.equal(res.status,200)
+    const reader=res.body.getReader()
+    return JSON.parse(new TextDecoder().decode((await reader.read()).value).split('\n')[0])
+  }
+  const host=await enter(owner)
+  const guest=await enter(member)
+  assert.equal(guest.self.silenced,true)
+  const waveform=Buffer.alloc(46)
+  waveform.write('RIFF',0);waveform.writeUInt32LE(38,4);waveform.write('WAVEfmt ',8)
+  waveform.writeUInt32LE(16,16);waveform.writeUInt16LE(1,20);waveform.writeUInt16LE(1,22)
+  waveform.writeUInt32LE(8000,24);waveform.writeUInt32LE(16000,28);waveform.writeUInt16LE(2,32)
+  waveform.writeUInt16LE(16,34);waveform.write('data',36);waveform.writeUInt32LE(2,40)
+  const upload=async key=>(await (await fetch(base+'/upload',{method:'POST',headers:{
+    cookie:owner.cookie,'content-type':'application/octet-stream',
+    'x-echo-file':encodeURIComponent(JSON.stringify({filename:'silent.wav',text:'',key}))},body:waveform})).json()).id
+  const file=await upload(host.key)
+  const elsewhere=await upload((await enter(owner,space.channels[1].id)).key)
+  const music=(key,id,cookie)=>post('/event',{type:'music',key,file:id},cookie)
+  assert.equal((await music(guest.key,file,member.cookie)).status,403)
+  assert.equal((await music(host.key,file,member.cookie)).status,403)
+  assert.equal((await music(host.key,elsewhere,owner.cookie)).status,404)
+  assert.equal((await music(host.key,file,owner.cookie)).status,204)
+  assert.equal((await enter(member)).music.id,file)
+  assert.equal((await tools(owner,{...config,music:false,bots:false})).status,200)
+  assert.equal((await enter(member)).music,null)
+  assert.equal((await music(host.key,file,owner.cookie)).status,403)
 })
 
 test('device isolation, channel revocation and password rotation',async t=>{

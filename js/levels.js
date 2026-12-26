@@ -48,10 +48,12 @@ function adaptVoiceBuffer(p,jitter,loss){
   const stable=jitter<13&&loss<.02
   p.voiceBad=unstable?(p.voiceBad||0)+1:0
   p.voiceGood=stable?(p.voiceGood||0)+1:0
+  p.voiceModerate=jitter<32&&loss<.075?(p.voiceModerate||0)+1:0
   try{
     const target=jitter>=40||loss>=.10?120:80
     if(p.voiceBad>=2&&(receiver.jitterBufferTarget??0)<target)receiver.jitterBufferTarget=target
     if(p.voiceGood>=4&&receiver.jitterBufferTarget!==null)receiver.jitterBufferTarget=null
+    else if(p.voiceModerate>=4&&receiver.jitterBufferTarget>80)receiver.jitterBufferTarget=80
   }catch{/* The browser can retain its own audio buffering. */}
 }
 function measureQuality(s,p,stats,now){
@@ -135,14 +137,19 @@ async function levels(s){
   let local=false
   try{
     const peers=[...s.peers.values()]
+    const sending=transmitting(s)
+    const diagnostics=s.qualityCapture||dlg.open&&$('#netStats')
     // One connection is enough to read the level of our own microphone
-    const own=transmitting(s)&&!sound.gate?peers.find(p=>p.pc.connectionState==='connected'):null
+    const own=sending&&!sound.gate?peers.find(p=>p.pc.connectionState==='connected'):null
     await Promise.allSettled(peers.map(async p=>{
       const at=performance.now()
       let speaking=p.speaking
       const sharing=s.screen&&p.subscribed
       const card=()=>document.getElementById('member-'+p.user.id)?.classList.toggle('talk',!!speaking&&!p.user.muted&&!s.deaf)
-      if(speaking!==undefined&&p!==own&&!sharing&&p.qualitySample&&at-p.qualitySample.at<900)return card()
+      const watching=s.watching===p.user.id
+      const idle=document.hidden&&!sending&&p.user.muted&&!watching&&!diagnostics
+      const interval=idle?2700:900
+      if(speaking!==undefined&&p!==own&&!sharing&&p.qualitySample&&at-p.qualitySample.at<interval)return card()
       const stats=await p.pc.getStats()
       if(s!==current||s.peers.get(p.user.id)!==p)return
       const now=performance.now()

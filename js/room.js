@@ -110,12 +110,13 @@ function render(closeMenu=false){
   const cards=[{user:{silenced:s.silenced,name:s.name+'（我）',color:s.color,photo:s.photo,muted:muted||sound.ptt&&!s.holding}},...peers]
   const menuOpen=!closeMenu&&main.classList.contains('open')
   main.className=['grid','focus'][mode]+(s.channel?'':' solo')+(menuOpen?' open':'')
-  if(!main.querySelector('section'))main.innerHTML='<aside></aside><section><div class="top line"></div><div id="notice" role="status"></div><div class="alerts"></div><div class="shareArea"></div><div class="people"></div><div class="controls"></div></section>'
+  if(!$('section .top'))main.innerHTML='<aside></aside><section><div class="top line"></div><div id="notice" role="status"></div><div class="alerts"></div><div id="musicPanel"></div><div class="shareArea"></div><div class="people"></div><div class="controls"></div></section>'
 
   const aside=$('aside'),search=$('#findChannel')
   const selection=search&&document.activeElement===search?[search.selectionStart,search.selectionEnd]:null
   const channelScroll=$('aside .channelTree')?.scrollTop||0
   if(patch(aside,`<div class="brand line">${icon('logo')}<b>${space?esc(space.label):'Echo'}</b>${button('cross','关闭','render(true)','push close')}</div>
+    ${space?`<details class="callWorkspaces"${$('.callWorkspaces')?.open?' open':''}><summary>切换服务器</summary><button onclick="openWorkspace()">主页</button>${spaceNavigation(space,false)}</details>`:''}
     ${space?channelFilter(space)+'<div class="channelTree">'+channelList(space,s.channel)+'</div>':''}
     <div class="asideLinks">${friendsButton()}${inboxButton()}${securityButton()}${storageButton()}</div>
     <div class="me line">${avatar(s.name,s.color??0,s.photo)}<div>${esc(s.name)}<br><small>${muted?'已静音':sound.ptt?(s.holding?'正在发言':talkHint()+'发言'):'麦克风已打开'}</small></div>${button('gear','应用设置','showSettings()','push')}</div>`)){
@@ -133,6 +134,8 @@ function render(closeMenu=false){
     ${canInvite?button('add','邀请朋友','invite()'):''}${button('chat',s.direct?'好友私聊':'聊天','chat()')}${s.unread?'<span class="unreadCount" aria-label="'+s.unread+' 条未读消息">'+s.unread+'</span>':''}`)
   patch($('.alerts'),(s.inputLost?'<button class="inputLost" onclick="audioSettings()">麦克风已断开 · 重新选择设备 ›</button>':'')+
     (s.blocked?'<button class="primary" onclick="playAudio()">点击播放房间声音</button>':''))
+  patch($('#musicPanel'),musicPanel(s,space))
+  if(s.musicManual&&s.musicAudio?.parentNode!==$('#musicPanel'))$('#musicPanel').append(s.musicAudio)
   const shares=$('.shareArea'),sources=[s.screen?.id,s.watching,s.peers.get(s.watching)?.video?.id].join()
   if(patch(shares,shareStrip(s,peers))||shares.sources!==sources)bindPreviews(s)
   shares.sources=sources

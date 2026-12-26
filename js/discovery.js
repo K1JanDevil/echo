@@ -1,4 +1,39 @@
 // Public space directory and recruitment
+function workspaceHome(){
+  return `<div class="homeHero">${art}<h1>主页</h1><div class="line">
+    <button class="primary" onclick="discoveryLobby()">浏览发现大厅</button>
+    <button onclick="editor('create')">新建服务器</button></div></div>
+    <h2 class="recommendHeading">推荐服务器</h2>
+    <div id="homeRecommendations" class="discoveryGrid" role="status">正在查找公开域…</div>`
+}
+function listingCard(entry,topics){
+  const action=entry.joined?'打开':accountState.me?'加入域':'登录后加入'
+  return `<article class="discoveryCard">
+    <div class="line"><div class="discoveryInitial" aria-hidden="true">${esc([...entry.label][0])}</div>
+      <div><h2>${esc(entry.label)}</h2><small>${esc(topics[entry.topic])} · ${entry.memberCount} 位成员</small></div></div>
+    ${entry.description?`<p>${esc(entry.description)}</p>`:''}
+    <button class="primary" data-space="${esc(entry.id)}" aria-label="${action} ${esc(entry.label)}">${action}</button>
+  </article>`
+}
+function openListing(button){
+  if(!accountState.me)return editor('login')
+  const space=button.dataset.space
+  if(accountState.spaces.some(v=>v.id===space))return openWorkspace(space)
+  act({op:'joinListing',space,viewer:accountState.me.id})
+}
+async function loadRecommendations(target){
+  try{
+    const res=await post('/account',{op:'discover',recommended:true},{signal:AbortSignal.timeout(8000)})
+    if(!res.ok)throw Error()
+    const {listings,topics}=await res.json()
+    if(!target.isConnected)return
+    target.innerHTML=listings.map(entry=>listingCard(entry,topics)).join('')||'<p class="muted">暂无可推荐的公开服务器。</p>'
+    target.onclick=event=>{
+      const button=event.target.closest('button[data-space]')
+      if(button)openListing(button)
+    }
+  }catch{if(target.isConnected)target.textContent='暂时无法加载推荐，可打开「发现大厅」重试。'}
+}
 function discoveryLobby(){
   const previous=$('#discoveryFilters')
   const query=previous?.elements.query.value||''
@@ -19,7 +54,7 @@ function discoveryLobby(){
     <div class="line discoveryPages" hidden><button id="discoveryPrevious">上一页</button><button id="discoveryNext">下一页</button></div>
   </section>`
   $('#hint').textContent=''
-  $('#leaveDiscovery').onclick=()=>accountState.me?dashboard():lobby()
+  $('#leaveDiscovery').onclick=()=>accountState.me?openWorkspace():lobby()
   const form=$('#discoveryFilters'),select=form.elements.topic,results=$('#discoveryResults'),notice=$('#notice')
   const back=$('#discoveryPrevious'),next=$('#discoveryNext')
   let request=0,offset=0,pageSize=0
@@ -41,15 +76,7 @@ function discoveryLobby(){
       offset=start
       pageSize=size
       notice.textContent=listings.length?'':category||form.elements.query.value.trim()?'没有找到符合条件的公开域':'暂无公开招募的域'
-      results.innerHTML=listings.map(entry=>{
-        const action=entry.joined?'打开':accountState.me?'加入域':'登录后加入'
-        return `<article class="discoveryCard">
-        <div class="line"><div class="discoveryInitial" aria-hidden="true">${esc([...entry.label][0])}</div>
-          <div><h2>${esc(entry.label)}</h2><small>${esc(topics[entry.topic])} · ${entry.memberCount} 位成员</small></div></div>
-        ${entry.description?`<p>${esc(entry.description)}</p>`:''}
-        <button class="primary" data-space="${esc(entry.id)}" aria-label="${action} ${esc(entry.label)}">${action}</button>
-      </article>`
-      }).join('')
+      results.innerHTML=listings.map(entry=>listingCard(entry,topics)).join('')
       back.disabled=!offset
       next.disabled=!hasMore
       back.parentNode.hidden=!offset&&!hasMore
@@ -70,13 +97,7 @@ function discoveryLobby(){
   results.onclick=event=>{
     const button=event.target.closest('button[data-space]')
     if(!button||results.getAttribute('aria-busy')==='true')return
-    if(!accountState.me)return editor('login')
-    const space=button.dataset.space
-    if(accountState.spaces.some(v=>v.id===space)){
-      selected=space
-      return dashboard()
-    }
-    act({op:'joinListing',space,viewer:accountState.me.id})
+    openListing(button)
   }
   load(0,topic)
 }

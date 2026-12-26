@@ -107,6 +107,7 @@ function leave(s,message='',switching=false){
   s.track?.stop()
   s.screen?.stop()
   s.screenAudio?.stop()
+  stopMusicAudio(s)
   stopMeter(s)
   for(const p of s.peers.values())drop(p)
   dlg.close()
@@ -190,6 +191,7 @@ function receive(s,event){
     return
   }
   if(type==='welcome'){
+    s.music=event.music
     Object.assign(s,{key:event.key,id,silenced:!!event.self.silenced,title:event.title,iceServers:event.iceServers})
     s.stable=setTimeout(()=>{s.attempt=0},30000)
     if(s.channel||s.direct){
@@ -214,6 +216,12 @@ function receive(s,event){
     if(s.moved)notice(s,'管理员已将你移至「'+s.title+'」，麦克风已关闭')
     if(s.attempt)notice(s,'已重新连接，麦克风已关闭')
     if(!navigator.mediaDevices?.getUserMedia)notice(s,'麦克风需要 HTTPS 或本机 localhost 地址')
+  }
+  if(type==='music'){
+    s.music=event.track
+    if(!s.music)s.musicListening=false
+    playChannelMusic(s)
+    render()
   }
   if(type==='ice'&&Array.isArray(event.iceServers))renewRelay(s,event.iceServers)
   if(type==='joined'){peer(s,user,true);refreshVoiceRates(s);render()}

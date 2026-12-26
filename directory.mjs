@@ -52,6 +52,11 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       id TEXT PRIMARY KEY,login TEXT UNIQUE,salt TEXT,secret BLOB,nick TEXT,color INTEGER);
     CREATE TABLE IF NOT EXISTS avatars(account TEXT PRIMARY KEY REFERENCES accounts,photo TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY,label TEXT,invite TEXT UNIQUE);
+    CREATE TABLE IF NOT EXISTS space_tools(
+      space TEXT PRIMARY KEY REFERENCES spaces ON DELETE CASCADE,music INTEGER NOT NULL,bots INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS space_bots(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES spaces ON DELETE CASCADE,
+      label TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,scope TEXT NOT NULL,used INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS space_listings(
       space TEXT PRIMARY KEY REFERENCES spaces ON DELETE CASCADE,topic TEXT NOT NULL,
       description TEXT NOT NULL,published INTEGER NOT NULL CHECK(published IN (0,1)));
@@ -438,7 +443,8 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         byAccount.get(id).push(b.id)
       }
     }
-    return {announcement,badges,channels:channelsFor(space,rank,byAccount,viewer)}
+    return {announcement,badges,channels:channelsFor(space,rank,byAccount,viewer),
+      music:!!get('SELECT music FROM space_tools WHERE space=?',space)?.music}
   }
   function updateBadgeGroup(space,data,actor){
     const key=data.badge===undefined?token():field(data.badge,24)
@@ -539,6 +545,17 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     return {me:profile(id),spaces,discoveryTopics}
   }
   function discover(data,id){
+    if(data.recommended===true){
+      const listings=all(`WITH public_spaces AS (
+        SELECT s.id,s.label,l.topic,l.description,(SELECT count(*) FROM members WHERE space=s.id) AS memberCount
+        FROM space_listings l JOIN spaces s ON s.id=l.space
+        WHERE l.published=1 AND NOT EXISTS(SELECT 1 FROM members WHERE space=s.id AND account=?)
+          AND NOT EXISTS(SELECT 1 FROM space_bans WHERE space=s.id AND account=?)),
+        ranked AS (SELECT *,row_number() OVER(PARTITION BY topic ORDER BY memberCount DESC,echo_fold(label),id) AS position
+          FROM public_spaces)
+        SELECT id,label,topic,description,memberCount FROM ranked ORDER BY position,memberCount DESC,echo_fold(label),id LIMIT 6`,id,id)
+      return {topics:discoveryTopics,listings}
+    }
     const {topic='',query='',offset=0}=data
     check(topic===''||typeof topic==='string'&&Object.hasOwn(discoveryTopics,topic),'请选择有效的主题分类')
     check(typeof query==='string'&&query.length<=80,'搜索最多 80 个字符')
@@ -570,6 +587,65 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       db.exec('COMMIT')
     }catch(e){db.exec('ROLLBACK');throw e}
     return {...info(id),selected:space}
+  }
+  function manageTools(id,{space,action='list',music,bots,label,scope,bot}){
+    const sid=field(space,24)
+    check(role(sid,id)==='owner','仅服主管理插件与机器人',403)
+    let secret
+    if(action==='config'){
+      check(typeof music==='boolean'&&typeof bots==='boolean')
+      run('INSERT OR REPLACE INTO space_tools VALUES(?,?,?)',sid,Number(music),Number(bots))
+    }else if(action==='create'){
+      check(get('SELECT bots FROM space_tools WHERE space=?',sid)?.bots,'请先启用机器人插件',403)
+      check(['announcement','silence'].includes(scope),'请选择一个权限')
+      check(get('SELECT count(*) AS total FROM space_bots WHERE space=?',sid).total<5,'每个服务器最多添加 5 个机器人',409)
+      secret=randomBytes(32).toString('base64url')
+      run('INSERT INTO space_bots VALUES(?,?,?,?,?,0)',token(),sid,field(label,24),hash(secret),scope)
+    }else if(action==='revoke'){
+      check(run('DELETE FROM space_bots WHERE id=? AND space=?',field(bot,24),sid).changes,'找不到机器人',404)
+    }else check(action==='list')
+    const config=get('SELECT music,bots FROM space_tools WHERE space=?',sid)
+    return {music:!!config?.music,enabled:!!config?.bots,secret,
+      bots:all('SELECT id,label,scope FROM space_bots WHERE space=? ORDER BY rowid',sid)}
+  }
+  function botAction(req,data){
+    const key=req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1]
+    const bot=key&&get(`SELECT b.id,b.space,b.label,b.scope,b.used FROM space_bots b
+      JOIN space_tools c ON c.space=b.space WHERE b.digest=? AND c.bots=1`,hash(key))
+    check(bot,'机器人凭证无效或已停用',401)
+    check(data.op===bot.scope,'机器人没有此权限',403)
+    const now=Date.now()
+    check(now-bot.used>=2000,'机器人操作过于频繁',429)
+    const owner=get("SELECT account FROM members WHERE space=? AND role='owner'",bot.space)?.account
+    check(owner,'服务器不可用',404)
+    if(data.op==='announcement'){
+      const body=field(data.body,500)
+      run('INSERT OR REPLACE INTO announcements VALUES(?,?,?,?)',bot.space,body,bot.label+' · 机器人',now)
+    }else{
+      const target=field(data.target,24),channel=field(data.channel,24)
+      check(typeof data.silenced==='boolean')
+      check(role(bot.space,target)==='member'&&get('SELECT space FROM channels WHERE id=?',channel)?.space===bot.space,
+        '仅可管理此服务器频道内的普通成员',403)
+      run(data.silenced?'INSERT OR IGNORE INTO channel_mutes VALUES(?,?)':'DELETE FROM channel_mutes WHERE channel=? AND account=?',channel,target)
+      moderate(channel,account=>target===account,data.silenced)
+    }
+    run('UPDATE space_bots SET used=? WHERE id=?',now,bot.id)
+    audit(bot.space,owner,'机器人操作',bot.label+' · '+(data.op==='announcement'?'发布公告':data.silenced?'频道禁言':'解除频道禁言'))
+    return {ok:true}
+  }
+  function musicAction(member,id){
+    const {space,account,channel}=member
+    check(channel&&!member.user.silenced&&['owner','admin'].includes(role(space,account))&&
+      get('SELECT music FROM space_tools WHERE space=?',space)?.music,'频道音乐未启用或当前账号无权控制',403)
+    if(id===null)return null
+    const file=get(`SELECT a.id,a.filename,m.id AS mid,substr(a.bytes,1,12) AS signature FROM attachments a
+      JOIN messages m ON m.id=a.channel_msg WHERE a.id=? AND m.channel=?`,field(id,24),channel)
+    check(file,'只可播放本频道的附件',404)
+    const prefix=Buffer.from(file.signature),extension=file.filename.split('.').at(-1).toLowerCase()
+    const wave=prefix.toString('ascii',0,4)==='RIFF'&&prefix.toString('ascii',8,12)==='WAVE'
+    const mp3=prefix.toString('ascii',0,3)==='ID3'||prefix[0]===255&&(prefix[1]&224)===224
+    check(extension==='wav'&&wave||extension==='mp3'&&mp3,'请选择 MP3 或 WAV 音频附件',400)
+    return {id:file.id,filename:file.filename,mid:file.mid,mime:wave?'audio/wav':'audio/mpeg',started:Date.now()}
   }
   const people=space=>all('SELECT a.id,a.nick,a.color,a.login,m.role,v.photo FROM accounts a JOIN members m ON a.id=m.account LEFT JOIN avatars v ON a.id=v.account WHERE m.space=? ORDER BY m.rowid',space)
   const policy=key=>get('SELECT * FROM channel_access WHERE channel=?',key)
@@ -982,6 +1058,10 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(op==='state'&&!id)return {me:null,spaces:[]}
     check(id,'请重新登录',401)
     const active=sessions.get(key)
+    if(op==='spaceTools'){
+      check(data.viewer===id,'账号已切换，请刷新页面',401)
+      return manageTools(id,data)
+    }
     active.seen=Date.now()
     if(active.seen-active.saved>60000)remember(key,active)
     const extend=()=>{
@@ -1245,7 +1325,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     }
     return info(id)
   }
-  return {api,channel,channelPage,messageContext,record,markRead,markChannelUnread,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
+  return {api,botAction,musicAction,channel,channelPage,messageContext,record,markRead,markChannelUnread,change,enterCall,saveFile,download,device:req=>session(req).device,whoami:req=>session(req).id||null,close:()=>{
     for(const s of sessions.values())clearTimeout(s.timer)
     for(const c of calls.values())clearTimeout(c.timer)
     for(const {timer} of waiting.values())clearTimeout(timer)
