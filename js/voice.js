@@ -6,6 +6,23 @@ try{
   for(const key in sound)if(typeof saved?.[key]===typeof sound[key])sound[key]=saved[key]
 }catch{}
 if(!['auto','24000','48000','96000'].includes(sound.bitrate))sound.bitrate='auto'
+// How loud each person plays here, kept by account so it survives reconnects and later calls
+let voiceVolumes={}
+try{
+  const saved=JSON.parse(localStorage.getItem('echo.volumes'))
+  for(const [account,volume] of Object.entries(saved||{}))if(volume>=0&&volume<1)voiceVolumes[account]=volume
+}catch{}
+function volumeAccount(s,p){return s.direct?s.direct.other.id:p.user.account}
+function setVoiceVolume(s,p,volume){
+  p.audio.volume=volume
+  const account=volumeAccount(s,p)
+  if(!account)return
+  delete voiceVolumes[account]
+  if(volume<1)voiceVolumes[account]=volume
+  const known=Object.keys(voiceVolumes)
+  if(known.length>200)delete voiceVolumes[known[0]]
+  try{localStorage.setItem('echo.volumes',JSON.stringify(voiceVolumes))}catch{}
+}
 function preferResilientVoice(transceiver){
   if(!transceiver.setCodecPreferences)return
   const codecs=RTCRtpReceiver.getCapabilities?.('audio')?.codecs

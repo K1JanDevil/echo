@@ -369,7 +369,13 @@ partial class Echo : Form {
         if(failed)retry.Start();
       };
       retry.Tick+=(o,e)=>{retry.Stop();if(!quitting)core.Navigate(origin);};
-      core.NewWindowRequested+=(o,e)=>e.Handled=true;
+      core.NewWindowRequested+=(o,e)=>{
+        e.Handled=true;
+        Uri link;
+        if(!e.IsUserInitiated||!Uri.TryCreate(e.Uri,UriKind.Absolute,out link)||link.Scheme!="https"&&link.Scheme!="http")return;
+        try{Process.Start(new ProcessStartInfo(link.AbsoluteUri){UseShellExecute=true});}
+        catch(Exception x){Log("Open link: "+x.Message);}
+      };
       core.WebMessageReceived+=StateMessage;
       await core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(Root,"desktop","bridge.js")));
       ready=true;tray.Visible=!test;Bind();

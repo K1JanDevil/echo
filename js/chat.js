@@ -4,11 +4,94 @@ function sizeLabel(n){
   if(n>=1048576)return (n/1048576).toFixed(1)+' MB'
   return n<1024?n+' B':(n/1024).toFixed(1)+' KB'
 }
+// Turns web addresses in a message into links; everything else stays plain text
+function linkify(text){
+  let html='',from=0
+  for(const match of text.matchAll(/https?:\/\/[^\s<>"'`，。！？；：、（）《》【】“”‘’]+/gi)){
+    let link=match[0].replace(/[.,!?;:]+$/,'')
+    if(link.endsWith(')')&&!link.includes('('))link=link.slice(0,-1)
+    if(!URL.canParse(link))continue
+    html+=esc(text.slice(from,match.index))+`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer" onclick="return openLink(this)">${esc(link)}</a>`
+    from=match.index+link.length
+  }
+  return html+esc(text.slice(from))
+}
+function openLink(link){
+  // Desktop builds before 0.15.3 cannot hand links to the browser
+  if(!window.echoDesktop||window.echoDesktop.links)return true
+  navigator.clipboard.writeText(link.href).then(()=>showAlertToast('链接已复制，请在浏览器里打开'),()=>showAlertToast('请手动复制链接：'+link.href))
+  return false
+}
+
+// Small previews of chat pictures, kept for this page only. An empty entry is a picture that could not be read.
+const thumbs=new Map(),thumbQueue=[]
+let thumbsLoading=0,thumbEpoch=0
+const thumbWatcher=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(!isIntersecting&&target.isConnected)continue
+    thumbWatcher.unobserve(target)
+    if(isIntersecting)thumbQueue.push(target)
+  }
+  loadThumbs()
+})
+function watchThumbs(area){
+  for(const box of area.querySelectorAll('.thumb:empty'))if(!thumbs.has(box.dataset.thumb))thumbWatcher.observe(box)
+}
+function loadThumbs(){
+  while(thumbsLoading<2&&thumbQueue.length){
+    const box=thumbQueue.pop(),id=box.dataset.thumb
+    // Large pictures wait for a click during a call, so they never compete with voices
+    if(!box.isConnected||thumbs.has(id)||navigator.connection?.saveData||current?.key&&Number(box.dataset.size)>2097152)continue
+    thumbsLoading++
+    makeThumb(id,box.dataset.mime,thumbEpoch).finally(()=>{thumbsLoading--;loadThumbs()})
+  }
+}
+async function makeThumb(id,mime,epoch){
+  const store=url=>{
+    if(epoch!==thumbEpoch||thumbs.get(id)!=='')return url&&URL.revokeObjectURL(url)
+    thumbs.set(id,url)
+    if(thumbs.size>60)dropThumb(thumbs.keys().next().value)
+    for(const box of document.querySelectorAll('.thumb:empty'))if(box.dataset.thumb===id)box.innerHTML=thumbImage(id)
+  }
+  thumbs.set(id,'')
+  let source
+  try{
+    const blob=await readAttachment(id,mime,current?.key,AbortSignal.timeout(30000))
+    source=URL.createObjectURL(blob)
+    const image=new Image()
+    await new Promise((done,fail)=>{image.onload=done;image.onerror=fail;image.src=source})
+    const {naturalWidth:width,naturalHeight:height}=image
+    // A small file can still unpack to an enormous picture
+    if(width*height>50000000)return
+    const scale=Math.min(1,Math.max(440/width,300/height)),canvas=document.createElement('canvas')
+    canvas.width=Math.max(1,Math.min(1200,Math.round(width*scale)))
+    canvas.height=Math.max(1,Math.min(1200,Math.round(height*scale)))
+    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height)
+    const small=await new Promise(done=>canvas.toBlob(done,'image/webp',.8))
+    if(small)store(URL.createObjectURL(small))
+  }catch{
+    setTimeout(()=>{if(thumbs.get(id)==='')thumbs.delete(id)},30000)
+  }finally{if(source)URL.revokeObjectURL(source)}
+}
+function thumbImage(id){
+  const url=thumbs.get(id)
+  return url?`<img src="${url}" alt="">`:''
+}
+function dropThumb(id){
+  if(thumbs.get(id))URL.revokeObjectURL(thumbs.get(id))
+  thumbs.delete(id)
+}
+function clearThumbs(){
+  thumbEpoch++
+  for(const id of [...thumbs.keys()])dropThumb(id)
+}
+document.addEventListener('fileRemoved',event=>dropThumb(event.detail),true)
+
 function attachmentCard(file){
   if(!file)return ''
   const image=file.mime.startsWith('image/')
-  return `<button type="button" class="fileCard" data-id="${file.id}" data-name="${esc(file.filename)}" data-mime="${file.mime}" onclick="openFile(this)">
-    <span class="fileGlyph">${image?'▧':'⇩'}</span><span><b>${esc(file.filename)}</b>
+  return `<button type="button" class="fileCard${image?' photoCard':''}" data-id="${file.id}" data-name="${esc(file.filename)}" data-mime="${file.mime}" onclick="openFile(this)">
+    ${image?`<span class="thumb" data-thumb="${file.id}" data-mime="${file.mime}" data-size="${file.size}">${thumbImage(file.id)}</span>`:'<span class="fileGlyph">⇩</span>'}<span><b>${esc(file.filename)}</b>
     <small>${sizeLabel(file.size)} · ${image?'查看图片':'下载文件'}</small></span></button>`
 }
 async function openFile(btn){
@@ -362,7 +445,7 @@ function renderChatRows(rows,{target,actor,lookup,actions=false,contextLinks=fal
       const space=!target&&current?.channel&&!current.silenced?activeSpace():null
       const music=space?.music&&space.role!=='member'&&/\.(mp3|wav)$/i.test(message.file?.filename||'')&&!message.fileRemoved
         ?`<button type="button" class="musicAttachment" data-file="${esc(message.file.id)}" onclick="announceMusic(this.dataset.file)">在频道播放</button>`:''
-      body=more+tags+quote+(message.call?`<span class="callNote">${message.sender===actor?'对方未接听':'未接来电'}</span>`:esc(message.body??message.text??''))+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+music+badges
+      body=more+tags+quote+(message.call?`<span class="callNote">${message.sender===actor?'对方未接听':'未接来电'}</span>`:linkify(message.body??message.text??''))+(message.edited?' <span class="muted">已编辑</span>':'')+attachment+music+badges
     }
     if(mid&&contextLinks)body+=`<button type="button" class="contextLink" data-context="${esc(mid)}">查看上下文</button>`
     const meta=target?'':`<div class="chatMeta"><b>${esc(message.name)}</b>${time}</div>`
@@ -413,6 +496,7 @@ function openMessageContext(source,button,target,room,actor){
       }
       area.visibleRows=messages
       area.innerHTML=renderChatRows(messages,{target,actor,lookup:id=>messages.find(message=>message.mid===id),highlight})
+      watchThumbs(area)
       status.textContent=''
       const focused=area.querySelector('.focusMessage')
       const offset=focused.getBoundingClientRect().top-area.getBoundingClientRect().top+area.scrollTop
@@ -590,6 +674,7 @@ function messageTools(area,form,tools,target,room){
     const content=renderChatRows(rows,{target,actor,lookup,actions:persistent||!room.silenced,contextLinks:!!query||area.pinsOnly,unreadBoundary})
     const footer=timeline?area.unreadFooter?.()||'':''
     area.innerHTML=header+(content||(header?'':'<p class="muted">'+(query?'没有匹配的消息':area.pinsOnly?'暂无置顶消息':'还没有消息')+'</p>'))+footer
+    watchThumbs(area)
     if(timeline&&area.jumpOnDraw){
       const marker=area.querySelector('.unreadDivider')
       if(marker){
@@ -713,6 +798,19 @@ function messageTools(area,form,tools,target,room){
     area.scrollTop=area.scrollHeight
   }
 }
+// Files dropped anywhere on the page go to the open chat, and never replace the page
+let dropFiles=null
+function fileDrop(event){
+  if(!event.dataTransfer?.types.includes('Files')||event.target.matches?.('input[type=file]'))return
+  event.preventDefault()
+  const ready=dropFiles?.ready()
+  event.dataTransfer.dropEffect=ready?'copy':'none'
+  dlg.classList.toggle('dropping',!!ready&&event.type==='dragover')
+  if(ready&&event.type==='drop')dropFiles.take(event.dataTransfer.files)
+}
+document.addEventListener('dragover',fileDrop)
+document.addEventListener('drop',fileDrop)
+document.addEventListener('dragleave',event=>{if(!event.relatedTarget)dlg.classList.remove('dropping')})
 function composer(form,target){
   const input=form.querySelector('input')
   const room=current
@@ -780,6 +878,13 @@ function composer(form,target){
   input.onpaste=e=>{
     if(e.clipboardData.files.length){e.preventDefault();select(e.clipboardData.files[0])}
   }
+  const drop=dropFiles={
+    ready:()=>form.isConnected&&dlg.open&&!form.hidden&&!input.disabled&&document.querySelectorAll('dialog[open]').length===1,
+    take(files){
+      select(files[0])
+      if(file&&files.length>1)note.textContent='一次只能发送一个附件，已选择第一个'
+    }
+  }
   function showEmojis(open){
     emojis.hidden=!open
     toggle.setAttribute('aria-expanded',String(open))
@@ -828,7 +933,12 @@ function composer(form,target){
     }
   }
   const observer=new MutationObserver(()=>{
-    if(!form.isConnected||!dlg.open){reset();observer.disconnect()}
+    if(!form.isConnected||!dlg.open){
+      reset()
+      observer.disconnect()
+      if(dropFiles===drop)dropFiles=null
+      dlg.classList.remove('dropping')
+    }
   })
   observer.observe($('#panel'),{childList:true})
   observer.observe(dlg,{attributes:true,attributeFilter:['open']})

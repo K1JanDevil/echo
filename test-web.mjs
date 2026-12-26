@@ -136,6 +136,44 @@ try{
   await run('dlg.close()')
   console.log('PASS: opt-in background notifications')
 
+  // Chat: links, picture previews and dropped files
+  await run("chat();$('#panel input').value='看 https://example.com/a?b=1&c=2。还有(http://x.test/y) <b>javascript:alert(1)</b> https://';$('#panel form').requestSubmit()")
+  await wait(()=>run("document.querySelectorAll('#messages .chatRow a').length===2"),'links')
+  assert.deepEqual(await run("[...document.querySelectorAll('#messages .chatRow a')].map(a=>[a.getAttribute('href'),a.rel,a.target].join(' '))"),
+    ['https://example.com/a?b=1&c=2 noopener noreferrer _blank','http://x.test/y noopener noreferrer _blank'])
+  assert.ok(await run("!$('#messages .chatRow b:not(.chatMeta b)')&&$('#messages').textContent.includes('。还有(http://x.test/y) <b>javascript:alert(1)</b> https://')"))
+  await run("window.echoDesktop={};window.copied='';navigator.clipboard.writeText=async text=>{copied=text}")
+  assert.ok(await run("openLink($('#messages a'))===false&&copied==='https://example.com/a?b=1&c=2'"),'older desktop builds copy the link')
+  await run('delete window.echoDesktop')
+  const drop=(type,names)=>`(async()=>{
+    const canvas=document.createElement('canvas'),dt=new DataTransfer()
+    canvas.width=1600;canvas.height=900
+    const c=canvas.getContext('2d'),g=c.createLinearGradient(0,0,1600,900)
+    g.addColorStop(0,'#5b6cff');g.addColorStop(1,'#ffb36b');c.fillStyle=g;c.fillRect(0,0,1600,900)
+    const blob=await new Promise(done=>canvas.toBlob(done))
+    for(const name of ${JSON.stringify(names)})dt.items.add(new File([blob],name,{type:'image/png'}))
+    const event=new DragEvent('${type}',{dataTransfer:dt,bubbles:true,cancelable:true})
+    document.body.dispatchEvent(event)
+    return event.defaultPrevented
+  })()`
+  assert.ok(await run(drop('dragover',['a.png'])))
+  assert.ok(await run("dlg.classList.contains('dropping')"))
+  await shot('drop')
+  assert.ok(await run(drop('drop',['晚霞.png','b.png'])))
+  assert.ok(await run("!dlg.classList.contains('dropping')&&!$('.draftFile').hidden&&$('.uploadNote').textContent.includes('第一个')"))
+  await run("window.reads=0;{const real=readAttachment;readAttachment=(...args)=>{reads++;return real(...args)}};$('#panel form').requestSubmit()")
+  await wait(()=>run("$('#messages .thumb img')?.naturalWidth===533"),'picture preview')
+  await run("$('#panel input').value='再发一条';$('#panel form').requestSubmit()")
+  await wait(()=>run("$('#messages').textContent.includes('再发一条')"),'redraw')
+  assert.ok(await run("!!$('#messages .thumb img')&&reads===1&&dlg.scrollWidth<=dlg.clientWidth&&$('#messages').scrollWidth<=$('#messages').clientWidth"),'preview is reused')
+  await shot('chat')
+  await run("[...document.querySelectorAll('.messageMore')].find(b=>b.closest('.chatRow').querySelector('.thumb')).click();$('.messageMenu [data-op=remove]').click();$('.messageMenu form').requestSubmit()")
+  await wait(()=>run("!$('#messages .thumb')&&![...thumbs.values()].some(Boolean)"),'withdrawn picture is forgotten')
+  await run('dlg.close()')
+  assert.ok(await run(drop('drop',['c.png'])),'a stray drop must not replace the page')
+  assert.ok(await run("!!current?.key&&!dropFiles"))
+  console.log('PASS: chat links, picture previews and dropped files')
+
   await run("window.dispatchEvent(new Event('offline'))")
   assert.ok(await run("$('#notice').textContent.includes('网络已断开')"))
   await run("window.dispatchEvent(new Event('online'))")

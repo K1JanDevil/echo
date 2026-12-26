@@ -36,7 +36,7 @@ async function peerMenu(id,x,y){
   }
   box.refresh=update
   slider.oninput=()=>{
-    p.audio.volume=Number(slider.value)/100
+    setVoiceVolume(s,p,Number(slider.value)/100)
     const volume=document.getElementById('member-'+id)?.querySelector('.volume')
     if(volume)volume.value=slider.value
     update()
@@ -159,7 +159,7 @@ function render(closeMenu=false){
         e.preventDefault()
         peerMenu(id,e.clientX,e.clientY)
       }
-      if(volume)volume.oninput=()=>{current.peers.get(id).audio.volume=volume.value/100}
+      if(volume)volume.oninput=()=>{setVoiceVolume(current,current.peers.get(id),volume.value/100)}
     }
   for(const p of peers){
     const volume=document.getElementById('member-'+p.user.id)?.querySelector('.volume')

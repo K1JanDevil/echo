@@ -251,6 +251,12 @@ button.quote{display:block;max-width:100%;text-align:left;white-space:normal}
 .draftFile span,.fileCard span:last-child{min-width:0;overflow-wrap:anywhere;flex:1}
 .draftFile img{height:48px;width:48px;object-fit:cover;border-radius:8px}
 .fileCard small{display:block;text-align:left;font-size:11px}
+.photoCard{display:block;width:240px}
+.thumb{display:grid;place-items:center;height:150px;margin-bottom:7px;border-radius:8px;overflow:hidden;background:var(--surface);color:var(--accent-ink)}
+.thumb:empty::before{content:'▧';font-size:26px}
+.thumb img{display:block;width:100%;height:150px;object-fit:cover}
+:is(.chatRow,.bubble) a{color:var(--accent-ink);text-decoration:underline;overflow-wrap:anywhere}
+dialog.dropping{outline:3px dashed var(--accent);outline-offset:-8px}
 .fileGlyph{font-size:22px;color:var(--accent-ink)}
 .photoViewer{width:min(820px,94vw);padding:16px}
 .photoViewer b{overflow-wrap:anywhere}

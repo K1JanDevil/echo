@@ -25,6 +25,7 @@ function signedOut(){
   myPresence=loginAlert=null
   polled.clear()
   chatDrafts.clear()
+  clearThumbs()
   $('#alertToast').hidden=true
   $('#panel').replaceChildren()
   lobby('此设备已退出账号，请重新登录')

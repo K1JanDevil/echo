@@ -6,6 +6,7 @@ function peer(s,user,caller){
   audio.muted=s.deaf||!!user.silenced
   document.body.append(audio)
   const p={pc,audio,user,sender:null,caller,work:Promise.resolve()}
+  audio.volume=voiceVolumes[volumeAccount(s,p)]??1
   if(caller){
     const voice=pc.addTransceiver('audio',{direction:'sendrecv'})
     preferResilientVoice(voice)

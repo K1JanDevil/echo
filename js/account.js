@@ -20,6 +20,7 @@ async function accountAction(data){
     contacts=[]
     polled.clear()
     chatDrafts.clear()
+    clearThumbs()
     myPresence=null
     conversation=''
     revision++

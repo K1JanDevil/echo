@@ -5,6 +5,7 @@
   let saving
   window.echoDesktop={
     keys:'MDOV',
+    links:true,
     notify:()=>host.postMessage('newMessage'),
     save(keys){
       return new Promise((resolve,reject)=>{
