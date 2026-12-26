@@ -50,16 +50,27 @@ function peer(s,user,caller){
     if(s.screen)screenSignal(s,p,{screen:true})
   })
 }
+// Three quick tries, then a slow one for as long as both people stay: a long outage must not cut them off for good
 function scheduleRecovery(s,p){
-  if(p.retry||p.tries>=3)return
+  if(p.retry)return
   p.retry=setTimeout(()=>{
     p.retry=null
     if(current!==s||!['failed','disconnected','connecting'].includes(p.pc.connectionState))return
     p.tries=(p.tries||0)+1
     restartPeer(s,p)
     scheduleRecovery(s,p)
-  },p.tries?8000:3000)
+  },!p.tries?3000:p.tries<3?8000:15000)
 }
+window.addEventListener('online',()=>{
+  const s=current
+  for(const p of s?.peers?.values()||[]){
+    if(!p.caller||!['failed','disconnected'].includes(p.pc.connectionState))continue
+    clearTimeout(p.retry)
+    p.retry=null;p.tries=0
+    restartPeer(s,p)
+    scheduleRecovery(s,p)
+  }
+})
 // Only the side that sent the first offer restarts ICE, so both ends never offer at once
 function restartPeer(s,p){
   queue(p,async()=>{

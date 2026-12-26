@@ -4,7 +4,7 @@ import {once} from 'node:events'
 import {networkInterfaces} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
 
-const captureCandidates=`(()=>{
+export const captureCandidates=`(()=>{
   const original=send
   window.testCandidates=[]
   window.testSignalCandidate=(to,candidate)=>original(current,{type:'signal',to,signal:{candidate}})
@@ -22,7 +22,7 @@ const captureCandidates=`(()=>{
   }
 })()`
 
-async function mediaRelay(a,b,wait){
+export async function mediaRelay(a,b,wait){
   const addresses=new Set(Object.values(networkInterfaces()).flat()
     .filter(row=>row.family==='IPv4').map(row=>row.address))
   const peers=await wait(async()=>{
