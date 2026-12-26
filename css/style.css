@@ -361,9 +361,9 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .lobby label:not([hidden]){display:block;font-size:13px;font-weight:500;margin:14px 0;color:var(--sub)}
 .lobby input{display:block;margin-top:6px;color:var(--ink)}
 .lobby .primary{width:100%;margin-top:4px}
-.entry,.actions,.member{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:10px 0 0}
+.entry,.member{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:10px 0 0}
 .entry span{margin-right:auto;color:var(--sub);font-size:13px}
-.entry button,.actions button{color:var(--accent-ink);font-weight:600}
+.entry button{color:var(--accent-ink);font-weight:600}
 .desk{padding:28px;width:100%;overflow-wrap:anywhere}
 .dashboard .desk{display:flex;padding:0;min-width:0}
 .desk h2{font-size:22px;margin:0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -390,10 +390,6 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .deskMain>.primary{width:100%;margin-top:12px}
 .deskMain #notice:not(:empty){margin-top:12px}
 .deskMain #findChannel{margin-top:16px;padding:11px 14px}
-.deskMain>.hero{height:100%;min-height:360px;align-items:center;text-align:center}
-.deskMain>.hero>svg{height:68%}
-.deskMain>.hero button:not(.primary){background:var(--surface);padding:11px 20px;font-weight:600}
-.deskMain>.hero .line{margin-top:18px}
 .deskMain .categoryRows:not([hidden]){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .deskMain .channelItem{padding:8px;border-radius:16px;background:var(--surface-2)}
 .discoveryLink{justify-content:flex-start;gap:10px;font-weight:600;color:var(--accent-ink);margin:6px 0}

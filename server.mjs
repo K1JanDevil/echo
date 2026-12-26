@@ -122,7 +122,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
   async function pageVersion(req,res,{viewer,space}){
     const parts=[JSON.stringify(await accounts.api(req,res,{op:'friends',viewer}))]
     if(space!==undefined){
-      try{parts.push(JSON.stringify(await accounts.api(req,res,{op:'roster',viewer,space})))}
+      try{parts.push(JSON.stringify(await accounts.api(req,res,{op:'roster',viewer,space,people:false})))}
       catch(e){
         if(!e.status)throw e
         parts.push('refused '+e.status)

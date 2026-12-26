@@ -134,9 +134,16 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       label TEXT NOT NULL,network TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL,
       until INTEGER NOT NULL,alert TEXT);
   `)
-  const get=(sql,...args)=>db.prepare(sql).get(...args)
-  const all=(sql,...args)=>db.prepare(sql).all(...args)
-  const run=(sql,...args)=>db.prepare(sql).run(...args)
+  // Compiling a query costs more than running it, and open pages repeat the same few all day
+  const statements=new Map()
+  function statement(sql){
+    let ready=statements.get(sql)
+    if(!ready)statements.set(sql,ready=db.prepare(sql))
+    return ready
+  }
+  const get=(sql,...args)=>statement(sql).get(...args)
+  const all=(sql,...args)=>statement(sql).all(...args)
+  const run=(sql,...args)=>statement(sql).run(...args)
   for(const table of ['messages','private_messages']){
     if(!all(`PRAGMA table_info(${table})`).some(c=>c.name==='extras'))db.exec(`ALTER TABLE ${table} ADD COLUMN extras TEXT`)
   }
@@ -540,7 +547,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         space.listing=listing?{...listing,published:!!listing.published}:null
       }
       Object.assign(space,community(space.id,space.role,id))
-      space.people=people(space.id)
+      space.people=members(space.id).people
     }
     return {me:profile(id),spaces,discoveryTopics}
   }
@@ -647,7 +654,20 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     check(extension==='wav'&&wave||extension==='mp3'&&mp3,'请选择 MP3 或 WAV 音频附件',400)
     return {id:file.id,filename:file.filename,mid:file.mid,mime:wave?'audio/wav':'audio/mpeg',started:Date.now()}
   }
-  const people=space=>all('SELECT a.id,a.nick,a.color,a.login,m.role,v.photo FROM accounts a JOIN members m ON a.id=m.account LEFT JOIN avatars v ON a.id=v.account WHERE m.space=? ORDER BY m.rowid',space)
+  // Every open page asks for the same member list, photos included, so it is kept until something is written
+  const lists=new Map()
+  let written
+  function members(space){
+    const {n}=get('SELECT total_changes() AS n')
+    if(n!==written)lists.clear()
+    written=n
+    let entry=lists.get(space)
+    if(!entry){
+      const people=all('SELECT a.id,a.nick,a.color,a.login,m.role,v.photo FROM accounts a JOIN members m ON a.id=m.account LEFT JOIN avatars v ON a.id=v.account WHERE m.space=? ORDER BY m.rowid',space)
+      lists.set(space,entry={people,tag:hash(JSON.stringify(people))})
+    }
+    return entry
+  }
   const policy=key=>get('SELECT * FROM channel_access WHERE channel=?',key)
   const silenced=(key,id)=>!!get('SELECT 1 FROM channel_mutes WHERE channel=? AND account=?',key,id)
   async function channel(req,key,password){
@@ -1136,7 +1156,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
     if(op==='roster'){
       const sid=field(data.space,24),rank=role(sid,id)
       check(data.viewer===id&&rank,'无法查看频道',403)
-      return {role:rank,...community(sid,rank,id),people:people(sid)}
+      const {people,tag}=members(sid)
+      // Pages that already hold this member list do not download all its photos again
+      return {role:rank,...community(sid,rank,id),peopleTag:tag,...(data.peopleTag!==tag&&data.people!==false&&{people})}
     }
     if(op==='channelNotification'){
       const channel=field(data.channel,24),mode=data.mode

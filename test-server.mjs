@@ -915,7 +915,15 @@ test('page files are compressed and revalidated, unchanged refreshes carry no bo
   await post({op:'profile',nick:'renamed',color:1})
   const changed=await post({...roster,known})
   assert.equal(changed.status,200)
-  assert.equal((await changed.json()).people[0].nick,'renamed')
+  const {people,peopleTag}=await changed.json()
+  assert.equal(people[0].nick,'renamed')
+  // A page that holds the current member list gets everything else without it
+  const brief=await (await post({...roster,peopleTag})).json()
+  assert.equal(brief.people,undefined)
+  assert.equal(brief.peopleTag,peopleTag)
+  assert.equal(brief.channels.length,2)
+  await post({op:'profile',nick:'renamed again',color:1})
+  assert.equal((await (await post({...roster,peopleTag})).json()).people[0].nick,'renamed again')
 })
 
 test('accounts get different avatar colours, older ones are spread out once',async()=>{

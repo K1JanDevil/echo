@@ -69,7 +69,7 @@ async function refreshRoster(){
   if(channelDrag||!space||!viewer||!document.querySelector('.channelTree'))return
   const seq=++rosterRequest
   try{
-    const res=await poll({op:'roster',space:space.id,viewer},{signal:AbortSignal.timeout(6000)})
+    const res=await poll({op:'roster',space:space.id,viewer,peopleTag:space.peopleTag},{signal:AbortSignal.timeout(6000)})
     if(!res.ok){
       if(res.status!==403||space!==activeSpace()||seq!==rosterRequest)return
       closeUnauthorizedAudit(null)
@@ -80,7 +80,7 @@ async function refreshRoster(){
       if(!current)dashboard('你已不在「'+space.label+'」中')
       return
     }
-    const {channels,role,announcement,badges,people,music}=await res.json()
+    const {channels,role,announcement,badges,people=space.people,peopleTag,music}=await res.json()
     if(channelDrag||seq!==rosterRequest||space!==activeSpace()||viewer!==accountState.me?.id)return
     if(role!==space.role){
       const state=await post('/account',{op:'state'},{signal:AbortSignal.timeout(6000)})
@@ -113,6 +113,7 @@ async function refreshRoster(){
     }
     const channelsChanged=JSON.stringify(space.channels)!==JSON.stringify(channels)
     const peopleChanged=JSON.stringify(space.people)!==JSON.stringify(people)
+    space.peopleTag=peopleTag
     const infoChanged=space.music!==music||JSON.stringify(space.announcement)!==JSON.stringify(announcement)||JSON.stringify(space.badges)!==JSON.stringify(badges)
     if(!channelsChanged&&!peopleChanged&&!infoChanged)return
     const oldLimit=space.channels.find(c=>c.id===current?.channel)?.capacity
