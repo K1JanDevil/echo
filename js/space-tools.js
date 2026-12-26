@@ -67,6 +67,10 @@ async function spaceTools(){
   }
   await apply({})
 }
+// The server says how long a track has been playing, because clocks on phones can be minutes off
+function timedMusic(track){
+  return track&&{...track,began:performance.now()-track.elapsed}
+}
 async function announceMusic(id){
   const s=current
   if(!s?.channel)return
@@ -113,7 +117,9 @@ async function playChannelMusic(s){
     audio.onerror=()=>ended('无法播放该音频文件。')
     audio.src=s.musicUrl
     audio.onloadedmetadata=()=>{
-      if(Number.isFinite(audio.duration))audio.currentTime=Math.min(audio.duration,Math.max(0,(Date.now()-track.started)/1000))
+      const elapsed=(performance.now()-track.began)/1000
+      if(elapsed>=audio.duration)return ended('这首已经播放完了。')
+      if(Number.isFinite(audio.duration))audio.currentTime=elapsed
       audio.play().catch(()=>{
         if(s!==current||s.musicRequest!==request)return
         s.musicManual=true

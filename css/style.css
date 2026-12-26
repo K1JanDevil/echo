@@ -306,6 +306,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 #talkButton{align-self:center;flex-shrink:0;width:min(320px,100%);min-height:56px;margin-top:10px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);font-weight:600;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #talkButton.on{background:var(--accent);color:#fff}
 #updateBar{position:fixed;inset:12px auto auto 50%;transform:translateX(-50%);z-index:21;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100vw - 24px);padding:7px 8px 7px 16px;border-radius:999px;font-size:13px;color:#fff;background:#1c1f2b;box-shadow:var(--shadow)}
+#updateBar .later{padding:6px 10px;margin-left:-6px;background:none;color:#fff}
 #updateBar[hidden]{display:none}
 #updateBar button{padding:6px 12px;border-radius:999px;background:var(--accent);color:#fff}
 #installApp{padding:3px 10px;font-size:inherit;color:var(--accent-ink);background:var(--accent-soft)}
@@ -407,7 +408,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .homeHero h1{font-size:clamp(26px,5vw,40px);margin:0 0 12px}
 .homeHero .line{flex-wrap:wrap}
 .homeHero button:not(.primary){background:var(--surface);border:1px solid var(--line)}
-.recommendHeading{font-size:19px;margin:24px 0 12px}
+.deskMain .recommendHeading{font-size:19px;margin:24px 0 12px}
 #spaceTools .toolForm{display:grid;gap:10px;margin:12px 0}
 #spaceTools .toolForm input[type=checkbox]{width:auto;margin-right:6px}
 .botRow{border-top:1px solid var(--line);padding:8px 0}
@@ -417,7 +418,7 @@ dialog:has(#audioForm)>.line{flex:none;padding-bottom:8px;border-bottom:1px soli
 .musicLine button,.musicAttachment{border:1px solid var(--line);font-size:12px}
 #musicPanel audio{width:min(100%,320px);margin:0 0 8px}
 body.home main.discovery{margin-top:0}
-.discoveryPage{width:100%;min-width:0;padding:clamp(16px,4vw,34px)}
+.discoveryPage{border-radius:inherit;width:100%;min-width:0;padding:clamp(16px,4vw,34px)}
 .discoveryHeading{flex-wrap:wrap;margin-bottom:22px}
 .discoveryHeading h1{font-size:clamp(22px,4vw,32px);margin:0}
 .discoveryHeading button,.discoveryPages button{background:var(--surface-2);border:1px solid var(--line)}
@@ -618,6 +619,8 @@ body.reduce *,body.reduce *::after{animation:none!important;transition:none!impo
   .viewerTools button{padding:8px 9px}
   .viewerTools small{flex-basis:100%}
   .viewer video{max-height:55dvh}
+  .musicLine b{flex-basis:100%}
+  .homeHero>svg{transform:translate(17%,-24%)}
 }
 @media(max-width:430px){.emojiPicker{grid-template-columns:repeat(6,1fr)}}
 @media(max-width:410px){.controls button{width:52px;height:46px}.controls .leave,.controls .leave:hover{width:64px}.controls{gap:6px}}
@@ -639,7 +642,7 @@ aside #findChannel{background:var(--surface)}
 .categoryHead[aria-expanded=true]::before{transform:rotate(45deg) translateY(-2px)}
 .noChannels{text-align:center;padding:14px 4px}
 /* The scrollbar sits in the sidebar's right padding, so it never narrows the channel names */
-aside .channelTree{min-height:90px;flex:1;overflow:auto;margin:0 -12px 9px 0;scrollbar-width:thin;scrollbar-gutter:stable}
+aside .channelTree{min-height:170px;flex:1;overflow:auto;margin:0 -12px 9px 0;scrollbar-width:thin;scrollbar-gutter:stable}
 aside>.asideLinks,aside>.me{flex:none}
 #chatCall{border-radius:14px;background:var(--surface-2);border:1px solid var(--line);padding:10px 12px;gap:6px;margin:12px 0}
 #chatCall>div{min-width:0;flex:1}

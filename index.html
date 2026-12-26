@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/css/style.css">
 <header><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M8 6v12M13 2v20M18 7v10M23 10v4"/></svg><span>Echo</span><button id="openPrefs" class="push" onclick="showSettings()">设置</button></header><div id="alertToast" role="status" hidden></div>
 <main></main><footer><span id="hint"></span><button id="installApp" hidden>安装应用</button></footer>
-<div id="updateBar" role="status" hidden>Echo 已更新 <button>刷新使用新版</button></div>
+<div id="updateBar" role="status" hidden>Echo 已更新 <button>刷新使用新版</button><button class="later" aria-label="稍后再说" title="稍后再说">×</button></div>
 <dialog aria-labelledby="dialogTitle"><div class="line"><h3 id="dialogTitle"></h3><button class="push" onclick="dlg.close()">关闭</button></div><div id="panel"></div></dialog>
 <script defer src="/js/account.js"></script>
 <script defer src="/js/security.js"></script>

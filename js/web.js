@@ -25,18 +25,26 @@ document.addEventListener('visibilitychange',keepAwake)
 // Push to talk by touch. One button is kept and moved into every new room view,
 // because drawing the room again must not end a press that is still held down.
 const talkHint=()=>touchScreen?'按住下方按钮':'按住 '+prefs.pttKey
+let touchTalking=false
 const talkButton=document.createElement('button')
 talkButton.id='talkButton'
 talkButton.type='button'
 talkButton.onpointerdown=event=>{
   if(event.button||!canStartTalk(current))return
   event.preventDefault()
+  touchTalking=true
   current.holding=true
   syncMic(current)
 }
 talkButton.oncontextmenu=event=>event.preventDefault()
-for(const type of ['touchend','touchcancel'])talkButton.addEventListener(type,releaseTalk)
-for(const type of ['pointerup','pointercancel'])window.addEventListener(type,releaseTalk)
+// Only ends a press that began on the button: a mouse click must not cut off someone holding the key
+function endTouchTalk(){
+  if(!touchTalking)return
+  touchTalking=false
+  releaseTalk()
+}
+for(const type of ['touchend','touchcancel'])talkButton.addEventListener(type,endTouchTalk)
+for(const type of ['pointerup','pointercancel'])window.addEventListener(type,endTouchTalk)
 function placeTalkButton(s){
   if(!touchScreen||!sound.ptt||!s.track||s.muted||s.deaf||s.silenced)return talkButton.remove()
   talkButton.textContent=s.holding?'正在发言，松开结束':'按住说话'
@@ -167,19 +175,30 @@ installButton.onclick=async()=>{
   await prompt?.prompt()
 }
 
-// A page left open keeps running the old version after the server is updated
+// A page left open keeps running the old version after the server is updated.
+// The page carries the version it was built from; a visit that already got the new one shows nothing.
+const build=document.documentElement.dataset.build
+let newest=build
+async function checkUpdate(){
+  if(!build)return
+  try{
+    const response=await fetch('/',{cache:'no-store',signal:AbortSignal.timeout(10000)})
+    const found=(await response.text()).match(/data-build="([\w-]+)"/)?.[1]
+    if(!found||found===newest)return
+    newest=found
+    $('#updateBar').hidden=found===build
+  }catch{}
+}
 if('serviceWorker' in navigator&&isSecureContext){
   const worker=navigator.serviceWorker
-  let known=!!worker.controller,checked=Date.now()
-  worker.addEventListener('controllerchange',()=>{
-    if(known)$('#updateBar').hidden=false
-    known=true
-  })
+  let checked=Date.now()
+  worker.addEventListener('controllerchange',checkUpdate)
   worker.register('/sw.js').then(registration=>{
     const check=()=>{
       if(document.hidden||Date.now()-checked<600000)return
       checked=Date.now()
       registration.update().catch(()=>{})
+      checkUpdate()
     }
     setInterval(check,600000)
     document.addEventListener('visibilitychange',check)
@@ -190,7 +209,10 @@ $('#updateBar button').onclick=()=>{
   if(inDesktop&&current?.key&&!confirm('刷新会挂断当前通话，继续吗？'))return
   location.reload()
 }
+$('#updateBar .later').onclick=()=>{$('#updateBar').hidden=true}
 
 // Closing the tab or pressing Back by accident would hang up
 window.addEventListener('beforeunload',event=>{if(current?.key&&!inDesktop)event.preventDefault()})
-window.addEventListener('offline',()=>{if(current?.key)notice(current,'网络已断开，恢复后会自动重连')})
+const offlineNotice='网络已断开，恢复后会自动重连'
+window.addEventListener('offline',()=>{if(current?.key)notice(current,offlineNotice)})
+window.addEventListener('online',()=>{if(current?.key&&$('#notice')?.textContent===offlineNotice)notice(current,'')})

@@ -25,6 +25,11 @@ function pack(path,content){
   return entry
 }
 const maxUpload=5*1024*1024
+// Names this version of the page files, so open pages can tell when they are out of date
+const build=createHash('sha256')
+for(const file of files.values())build.update(readFileSync(new URL(file,import.meta.url)))
+const buildTag=build.digest('base64url').slice(0,16)
+const played=track=>track&&{...track,elapsed:Date.now()-track.started}
 function mediaType(bytes){
   const prefix=bytes.subarray(0,12).toString('hex')
   if(prefix.startsWith('89504e470d0a1a0a'))return 'image/png'
@@ -216,7 +221,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         res.setHeader('Content-Type',types[file.split('.').pop()])
         let content=readFileSync(new URL(file,import.meta.url))
         const gated=password&&req.url==='/'
-        if(gated)content=Buffer.from(content.toString('utf8').replace('<html lang="zh-CN">','<html lang="zh-CN" data-locked>'))
+        if(req.url==='/')content=Buffer.from(content.toString('utf8').replace('<html lang="zh-CN">',`<html lang="zh-CN" data-build="${buildTag}"${gated?' data-locked':''}>`))
         const {zipped,tag}=pack((gated?'locked:':'')+file,content)
         // Browsers keep a copy but check it on every visit, so updates still show at once
         res.setHeader('Cache-Control','no-cache, no-transform')
@@ -398,7 +403,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         const renew=turnSecret?setInterval(()=>send({type:'ice',iceServers:credentials(id)}),turnTtl*750):undefined
         res.on('close',close)
         send({type:'welcome',key,id,title:channel?title:group.title,self:user,through:channel?.through,history:channel?.history,
-          hasMore:channel?.hasMore,pinCount:channel?.pinCount,counts:channel?.counts,music:group.music,iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
+          hasMore:channel?.hasMore,pinCount:channel?.pinCount,counts:channel?.counts,music:played(group.music),iceServers:credentials(id),users:Array.from(peers.values(),p=>p.user)})
         broadcast({type:'joined',user})
         const {log}=group
         function publish(text,reply,file,saved){
@@ -474,7 +479,7 @@ export function createServer(iceServers=[],{tls,password='',turnSecret='',turnUr
         if(!member.device||member.device!==accounts.device(req))return end(403)
         try{
           member.group.music=accounts.musicAction(member,data.file)
-          broadcast({type,track:member.group.music})
+          broadcast({type,track:played(member.group.music)})
         }catch(error){return end(error.status||500,error.status?error.message:'无法播放音乐')}
       }else if(type==='signal'&&signal&&to!==user.id){
         peers.get(to)?.send({type,id:user.id,signal})

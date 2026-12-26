@@ -76,7 +76,8 @@ function send(s,event){
 function recover(s){
   if(current!==s||s.recovering)return
   if(s.direct)return leave(s,'好友通话已断开')
-  if(s.attempt>=3)return leave(s,'重连失败，请检查网络后重新加入')
+  // Tries made without a network prove nothing, so keep waiting for it
+  if(s.attempt>=3&&navigator.onLine!==false)return leave(s,'重连失败，请检查网络后重新加入')
   if(s.qualityCapture)finishQualityCapture(s,performance.now(),true)
   s.recovering=true
   leave(s,'',true)
@@ -191,7 +192,7 @@ function receive(s,event){
     return
   }
   if(type==='welcome'){
-    s.music=event.music
+    s.music=timedMusic(event.music)
     Object.assign(s,{key:event.key,id,silenced:!!event.self.silenced,title:event.title,iceServers:event.iceServers})
     s.stable=setTimeout(()=>{s.attempt=0},30000)
     if(s.channel||s.direct){
@@ -214,11 +215,14 @@ function receive(s,event){
     render()
     if(s.channel)refreshRoster()
     if(s.moved)notice(s,'管理员已将你移至「'+s.title+'」，麦克风已关闭')
-    if(s.attempt)notice(s,'已重新连接，麦克风已关闭')
+    if(s.attempt){
+      notice(s,'已重新连接，麦克风已关闭')
+      checkUpdate()
+    }
     if(!navigator.mediaDevices?.getUserMedia)notice(s,'麦克风需要 HTTPS 或本机 localhost 地址')
   }
   if(type==='music'){
-    s.music=event.track
+    s.music=timedMusic(event.track)
     if(!s.music)s.musicListening=false
     playChannelMusic(s)
     render()

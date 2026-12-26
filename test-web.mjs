@@ -14,6 +14,8 @@ let updated=false
 const [handle]=server.listeners('request')
 server.removeAllListeners('request')
 server.on('request',(req,res)=>{
+  if(updated&&req.url==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end(
+    readFileSync('index.html','utf8').replace('<html lang="zh-CN">','<html lang="zh-CN" data-build="next-version">'))
   if(!updated||req.url!=='/sw.js')return handle.call(server,req,res)
   res.writeHead(200,{'Content-Type':'text/javascript'}).end(readFileSync('sw.js','utf8')+'\n// next version')
 })
@@ -106,6 +108,11 @@ try{
   assert.ok(await run('current.holding&&current.track.enabled'))
   await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   await wait(()=>run('!current.holding&&!current.track.enabled'),'released')
+  await run("document.body.dispatchEvent(new KeyboardEvent('keydown',{code:keyCode(),bubbles:true}))")
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',x:195,y:300,button:'left',buttons:1,clickCount:1})
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:195,y:300,button:'left',buttons:0,clickCount:1})
+  assert.ok(await run('current.holding'),'a mouse click must not end a key press')
+  await run('releaseTalk()')
   await run('mic()')
   assert.ok(await run("!$('#talkButton')"))
   await run('sound.ptt=false;render()')
@@ -129,6 +136,12 @@ try{
   await run('dlg.close()')
   console.log('PASS: opt-in background notifications')
 
+  await run("window.dispatchEvent(new Event('offline'))")
+  assert.ok(await run("$('#notice').textContent.includes('网络已断开')"))
+  await run("window.dispatchEvent(new Event('online'))")
+  assert.equal(await run("$('#notice').textContent"),'')
+  // Earlier failed tries must not make it give up while there is no network
+  await run('current.attempt=3')
   const previous=await run('current.id')
   await call('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1})
   await run('recover(current)')
@@ -196,6 +209,9 @@ try{
     await announceMusic((await res.json()).id)
   })()`)
   await wait(()=>run("$('.musicLine')?.textContent.includes('收听音乐')"),'channel shares audio metadata')
+  await run('current.music.began-=20000;toggleChannelMusic()')
+  await wait(()=>run("$('#notice').textContent.includes('播放完')&&!current.musicListening"),'finished track says so')
+  await run('current.music.began+=20000')
   assert.ok(await run('!current.musicAudio'))
   await run("$('.musicLine button').click()")
   await wait(()=>run("current.musicAudio?.readyState>=2&&!current.musicAudio.paused"),'member opts in to music playback')

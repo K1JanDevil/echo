@@ -102,12 +102,13 @@ async function act(data){
   if(waiting)return
   waiting=true
   const authForm=['login','register'].includes(data.op)?$('#editor'):null
+  const stayHome=data.op==='profile'&&!!$('#homeRecommendations')
   try{
     await accountAction(data)
     if(data.op==='accept')history.replaceState(null,'',location.pathname)
     dlg.close()
     if(authForm&&main.classList.contains('discovery')&&!invitation())return discoveryLobby()
-    dashboard(data.op==='spaceListing'?(data.published?'已在发现大厅展示':'已保存为私有设置'):'',!!authForm&&!invitation())
+    dashboard(data.op==='spaceListing'?(data.published?'已在发现大厅展示':'已保存为私有设置'):'',stayHome||!!authForm&&!invitation())
     if(invitation()&&['login','register'].includes(data.op))editor('accept')
     if(data.op==='rotate')editor('invite')
     if(['role','kick','ban','unban'].includes(data.op))editor('people')
