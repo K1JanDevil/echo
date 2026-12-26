@@ -1221,3 +1221,39 @@ test('calls reach a closed phone through encrypted push',async t=>{
   await say();await pause()
   assert.deepEqual(await take(),[],'at most one a minute')
 })
+
+test('desktop logins last 30 days and renew with use',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'echo-login-')),file=join(dir,'test.sqlite')
+  let server,port=0
+  const start=async()=>{
+    server=createServer([],{database:file})
+    await new Promise(done=>server.listen(port,'127.0.0.1',done))
+    port=server.address().port
+  }
+  const stop=()=>{server.closeAllConnections();return new Promise(done=>server.close(done))}
+  t.after(async()=>{if(server.listening)await stop();unlinkSync(file);rmdirSync(dir)})
+  const call=async(data,agent,cookie='')=>{
+    const res=await fetch('http://127.0.0.1:'+port+'/account',{method:'POST',headers:{'content-type':'application/json',connection:'close','user-agent':agent,cookie},body:JSON.stringify(data)})
+    const set=res.headers.get('set-cookie')
+    return {body:await res.json(),cookie:set?.split(';')[0],age:Number(set?.match(/Max-Age=(\d+)/)?.[1])}
+  }
+  const edge='Mozilla/5.0 (Windows NT 10.0) Chrome/140 Edg/140',desktop=edge+' EchoDesktop/1',month=2592000
+  const account={login:'desk',pass:'password-1',nick:'D'}
+  await start()
+  const app=await call({op:'register',...account},desktop),web=await call({op:'login',...account},edge)
+  assert.deepEqual([app.age,web.age],[month,86400])
+  assert.ok(Number.isNaN((await call({op:'state'},desktop,app.cookie)).age),'a fresh login is not renewed on every request')
+  const age=async days=>{
+    await stop()
+    const db=new DatabaseSync(file)
+    db.prepare('UPDATE logins SET until=?').run(Date.now()+days*86400000)
+    db.close()
+    await start()
+  }
+  await age(.5)
+  const used=await call({op:'state'},desktop,app.cookie)
+  assert.deepEqual([used.body.me.login,used.age,used.cookie],['desk',month,app.cookie])
+  assert.ok(Number.isNaN((await call({op:'state'},edge,web.cookie)).age),'a browser login still ends after a day')
+  await age(-1)
+  assert.equal((await call({op:'state'},desktop,app.cookie)).body.me,null,'an unused login does end')
+})

@@ -9,11 +9,12 @@ const derive=promisify(scrypt)
 const token=()=>randomBytes(18).toString('base64url')
 const hash=value=>createHash('sha256').update(value).digest('hex')
 const discoveryTopics={gaming:'游戏开黑',learning:'学习交流',technology:'技术讨论',social:'休闲闲聊',creative:'创作分享',other:'其他'}
+const desktopApp='Echo 桌面版'
 function deviceInfo(req){
   const ua=req.headers['user-agent']||''
   const system=/Android/.test(ua)?'Android':/iPhone|iPad/.test(ua)?'iOS':/Windows/.test(ua)?'Windows':
     /Macintosh/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':'未知系统'
-  const app=/EchoDesktop\//.test(ua)?'Echo 桌面版':/Edg[A-Za-z]*\//.test(ua)?'Edge':
+  const app=/EchoDesktop\//.test(ua)?desktopApp:/Edg[A-Za-z]*\//.test(ua)?'Edge':
     /Firefox|FxiOS/.test(ua)?'Firefox':/Chrome|CriOS/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'其他客户端'
   const ip=(req.socket.remoteAddress||'').replace(/^::ffff:/,'')
   const network=ip==='::1'||ip.startsWith('127.')?'本机':ip.includes(':')?ip.split(':').slice(0,3).join(':')+':…':ip.replace(/\.\d+$/,'.*')
@@ -170,8 +171,8 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
   if(!all('PRAGMA table_info(push_devices)').some(c=>c.name==='dm'))db.exec('ALTER TABLE push_devices ADD COLUMN dm INTEGER NOT NULL DEFAULT 0')
   const push=pushService({get,run,all},live.push)
   const pushTests=new Map()
-  // A device that takes calls while Echo is closed has to stay logged in
-  const day=86400000,term=s=>push.enabled(s.device)?30*day:day
+  // The desktop app and devices that ring while closed stay signed in; other browsers may be shared, so they get a day
+  const day=86400000,lasting=s=>push.enabled(s.device)||s.label.startsWith(desktopApp),term=s=>lasting(s)?30*day:day
   const sessions=new Map()
   const passwordGuard=loginGuard()
   function revoke(key){
@@ -1070,8 +1071,9 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
         other.alert={device,created,...details}
         remember(k,other)
       }
-      issue(value,{id:uid,device,created,seen:created,...details})
-      setCookie(value,86400)
+      const entry={id:uid,device,created,seen:created,...details}
+      issue(value,entry)
+      setCookie(value,term(entry)/1000)
       return info(uid)
     }
     if(op==='discover')return discover(data,id)
@@ -1109,7 +1111,7 @@ export function directory(file,secure,disconnect=()=>{},closeVoice=()=>{},modera
       }else check(action==='key')
       return {key:push.publicKey,on:push.enabled(active.device)}
     }
-    if(active.until<Date.now()+29*day&&push.enabled(active.device))extend()
+    if(active.until<Date.now()+29*day&&lasting(active))extend()
     if(op==='security'){
       check(data.viewer===id,'账号已切换，请刷新页面',401)
       const {action}=data
